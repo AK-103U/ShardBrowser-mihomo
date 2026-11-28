@@ -3,6 +3,38 @@
   "repoUrl": "https://github.com/AK-103U/ShardBrowser-mihomo",
   "releases": [
     {
+      "version": "2.1.7",
+      "date": "2026-11-28",
+      "entries": [
+        {
+          "id": "mihomo-proxies",
+          "title": "Mihomo proxies",
+          "lead": "VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC and other Mihomo nodes, subscriptions and chains.",
+          "tag": "new",
+          "scope": "launcher",
+          "blocks": [
+            {
+              "type": "p",
+              "text": "Add nodes from share links, Clash or Mihomo YAML, or a subscription, and put several proxies into a chain. They run through Mihomo, which the launcher downloads as a separate component."
+            }
+          ]
+        },
+        {
+          "id": "engine-pinned",
+          "title": "The engine stays on this fork’s build",
+          "lead": "The browser engine changes only when this fork publishes a new one.",
+          "tag": "new",
+          "scope": "browser",
+          "blocks": [
+            {
+              "type": "p",
+              "text": "The engine comes from this fork’s own copy and is checked against its SHA-256. Upstream’s CDN is used only when that copy cannot be reached, and only while it still serves the same build. This release stays on Chrome 158: 158.0.8127.37 on Windows and macOS, 158.0.8127.36 on Linux."
+            }
+          ]
+        }
+      ]
+    },
+    {
       "version": "2.1.6",
       "date": "2026-11-19",
       "entries": [
