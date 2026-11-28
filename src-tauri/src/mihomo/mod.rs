@@ -1,6 +1,9 @@
+pub(crate) mod chains;
 mod component;
 mod feed;
 mod nodes;
+pub(crate) mod profiles;
+mod route;
 mod runner;
 pub(crate) mod subs;
 use anyhow::Result;
@@ -16,12 +19,25 @@ fn root() -> Result<PathBuf> {
         .join("mihomo"))
 }
 
+#[tauri::command]
+pub(crate) fn mihomo_config_preview(
+    entry: Value,
+    reveal: bool,
+    epoch: Option<u64>,
+) -> Result<String, String> {
+    let t = personal(epoch)?;
+    let route = chains::draft(&t, entry).map_err(err)?;
+    let text = route::preview(&route, reveal).map_err(err)?;
+    t.still().map_err(err)?;
+    Ok(text)
+}
+
 pub(crate) async fn test_node(
     t: &crate::space::Ticket,
     entry: Value,
 ) -> Result<crate::space::proxy::TestSnapshot, String> {
     static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
-    let n: nodes::Node = serde_json::from_value(entry).map_err(|_| "节点参数无效")?;
+    let route = chains::draft(t, entry).map_err(err)?;
     let _permit = SLOTS.acquire().await.map_err(err)?;
     t.still().map_err(err)?;
     let mut run = {
@@ -29,10 +45,14 @@ pub(crate) async fn test_node(
         t.still().map_err(err)?;
         let dir = root().map_err(err)?;
         let exe = component::binary(&dir).map_err(err)?;
-        Some(runner::launch(&exe, &dir, Some(&n)).await.map_err(err)?)
+        Some(
+            runner::launch(&exe, &dir, Some(&route))
+                .await
+                .map_err(err)?,
+        )
     };
     let port = run.as_ref().and_then(|r| r.port).ok_or("测试监听未建立")?;
-    let result = crate::space::proxy::measure_node(&n.id, port, t).await;
+    let result = crate::space::proxy::measure_node(&route.id, port, t).await;
     runner::stop(&mut run).await.map_err(err)?;
     result.map_err(err)
 }
@@ -42,12 +62,15 @@ pub(crate) async fn mihomo_status() -> Result<Value, String> {
     let mut v = status(&root().map_err(err)?).map_err(err)?;
     let mut run = runner::RUN.lock().await;
     runner::refresh(&mut run).map_err(err)?;
+    let (count, mut ports) = profiles::status();
+    v["manual_running"] = json!(run.is_some());
+    v["processes"] = json!(count + usize::from(run.is_some()));
     if let Some(r) = run.as_ref() {
-        v["processes"] = json!(1);
         if let Some(port) = r.port {
-            v["ports"] = json!([{"port":port,"profile_id":""}]);
+            ports.push(json!({"port":port,"profile_id":""}));
         }
     }
+    v["ports"] = json!(ports);
     Ok(v)
 }
 #[tauri::command]
@@ -70,7 +93,7 @@ pub(crate) async fn mihomo_remove() -> Result<(), String> {
     let _lock = LOCK.try_lock().map_err(|_| "Mihomo component is busy")?;
     let mut run = runner::RUN.lock().await;
     runner::refresh(&mut run).map_err(err)?;
-    if run.is_some() {
+    if run.is_some() || profiles::status().0 > 0 {
         return Err("请先停止正在运行的内核".into());
     }
     root()
@@ -79,12 +102,12 @@ pub(crate) async fn mihomo_remove() -> Result<(), String> {
 }
 
 async fn launch(t: &crate::space::Ticket, id: Option<&str>) -> Result<runner::Run, String> {
-    let node = id.map(subs::node).transpose().map_err(err)?;
+    let route = id.map(|id| chains::saved(t, id)).transpose().map_err(err)?;
     let root = root().map_err(err)?;
     let exe = component::binary(&root).map_err(err)?;
     t.still().map_err(err)?;
     let mut owned = Some(
-        runner::launch(&exe, &root, node.as_ref())
+        runner::launch(&exe, &root, route.as_ref())
             .await
             .map_err(err)?,
     );

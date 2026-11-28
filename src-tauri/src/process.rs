@@ -107,13 +107,14 @@ impl Tracker {
     /// Take a spawned child + monitor it; entry removed on exit/kill. `udd` is
     /// the folder the browser was started on, watched as given after the child
     /// exits; `extensions` the library ids it was started with.
-    pub fn track(
+    pub(crate) fn track(
         self: &'static Self,
         profile_id: String,
         mut child: Child,
         udd: PathBuf,
         exit: ExitHook,
         extensions: Vec<String>,
+        proxy_lease: Option<crate::mihomo::profiles::Lease>,
     ) -> u32 {
         static GEN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
         let pid = child.id().unwrap_or(0);
@@ -164,6 +165,7 @@ impl Tracker {
             // stays honest; `after_exit` waits for the browser that is really
             // there rather than for the shell that launched it.
             watch_lock(&profile_id, &udd, &mut rx).await;
+            drop(proxy_lease);
             if let Ok(mut g) = Self::shared().inner.lock() {
                 if g.get(&profile_id).is_some_and(|e| e.gen == gen) {
                     g.remove(&profile_id);
@@ -748,7 +750,7 @@ mod tests {
         let id = format!("watch-{}", uuid::Uuid::new_v4().simple());
         let udd = tmp_udd();
         let child = tokio::process::Command::new("true").spawn().unwrap();
-        super::Tracker::shared().track(id.clone(), child, udd.clone(), super::ExitHook::Local, Vec::new());
+        super::Tracker::shared().track(id.clone(), child, udd.clone(), super::ExitHook::Local, Vec::new(), None);
         tokio::time::timeout(std::time::Duration::from_secs(20), async {
             while super::Tracker::shared().is_running(&id) {
                 tokio::time::sleep(std::time::Duration::from_millis(20)).await;
@@ -879,10 +881,10 @@ mod tests {
         let t = super::Tracker::shared();
         let first = tokio::process::Command::new("sleep").arg("60").spawn().unwrap();
         let first_pid = first.id().unwrap();
-        t.track(id.clone(), first, a.clone(), super::ExitHook::Temporary, Vec::new());
+        t.track(id.clone(), first, a.clone(), super::ExitHook::Temporary, Vec::new(), None);
         let second = tokio::process::Command::new("sleep").arg("60").spawn().unwrap();
         let second_pid = second.id().unwrap();
-        t.track(id.clone(), second, b.clone(), super::ExitHook::Temporary, Vec::new());
+        t.track(id.clone(), second, b.clone(), super::ExitHook::Temporary, Vec::new(), None);
         for _ in 0..100 {
             if !pid_alive(first_pid) {
                 break;

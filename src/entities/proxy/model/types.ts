@@ -91,6 +91,7 @@ export type MihomoStatus = {
   downloading: number | null;
   /** Running Mihomo processes and the local port each running profile goes out through. */
   processes: number;
+  manual_running?: boolean;
   memory_mb: number;
   ports: { profile_id: string; port: number }[];
 };

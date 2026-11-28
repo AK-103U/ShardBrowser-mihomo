@@ -1662,21 +1662,28 @@ async fn proxy_list() -> Result<Vec<serde_json::Value>, String> {
     // Newest-first display order; internal paths still read raw on-disk order.
     let t=space::Ticket::now();
     let mut list:Vec<_>=space::proxy::list().map_err(|e| e.to_string())?.into_iter().map(|p|serde_json::json!(p)).collect();
-    if t.team().is_none(){list.extend(mihomo::subs::catalog().map_err(|e|e.to_string())?.nodes.into_iter().map(|n|serde_json::json!(n)));}
+    if t.team().is_none(){
+        let c=mihomo::subs::catalog().map_err(|e|e.to_string())?;
+        list.extend(c.nodes.into_iter().map(|n|serde_json::json!(n)));
+        list.extend(c.chains.iter().map(|s|s.entry()));
+    }
     t.still().map_err(|e|e.to_string())?;
     list.reverse();
     Ok(list)
 }
 
 #[tauri::command]
-async fn proxy_save(entry: space::proxy::ProxyEntry, epoch: Option<u64>) -> Result<space::proxy::ProxyEntry, String> {
+async fn proxy_save(entry: serde_json::Value, epoch: Option<u64>) -> Result<serde_json::Value, String> {
     let t = ticket(epoch)?;
-    space::proxy::upsert(space::Door("proxy_save"), &t, entry).await.map_err(|e| e.to_string())
+    if entry["kind"]=="chain" {return mihomo::chains::save(&t,entry);}
+    let entry=serde_json::from_value(entry).map_err(|_|"普通代理参数无效")?;
+    space::proxy::upsert(space::Door("proxy_save"), &t, entry).await.map(|p|serde_json::json!(p)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn proxy_delete(id: String, epoch: Option<u64>) -> Result<(), String> {
     let t = ticket(epoch)?;
+    if t.team().is_none() && id.starts_with("mh-chain-") {return mihomo::chains::delete(&t,&id);}
     space::proxy::delete(space::Door("proxy_delete"), &t, &id).await.map_err(|e| e.to_string())
 }
 
@@ -1725,11 +1732,10 @@ async fn proxy_full_test(entry: serde_json::Value, epoch: Option<u64>) -> Result
             let p = serde_json::from_value(entry).map_err(|_| "代理参数无效")?;
             space::proxy::full_test(&p).await.map_err(|e| e.to_string())
         }
-        Some("vless" | "vmess" | "ss" | "trojan" | "tuic" | "hysteria2") => {
+        Some("vless" | "vmess" | "ss" | "trojan" | "tuic" | "hysteria2" | "chain") => {
             if t.team().is_some() { return Err("Mihomo 节点测试目前仅在个人空间可用".into()); }
             mihomo::test_node(&t, entry).await
         }
-        Some("chain") => Err("尚不支持链式代理测试".into()),
         _ => Err("不支持的代理协议".into()),
     }
 }
@@ -2979,6 +2985,7 @@ pub fn run() {
             mcp_download,
             runtime::runtime_status,
             mihomo::mihomo_status,
+            mihomo::mihomo_config_preview,
             mihomo::mihomo_start,
             mihomo::mihomo_stop,
             mihomo::mihomo_restart,

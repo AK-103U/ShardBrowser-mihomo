@@ -10,6 +10,7 @@ export const EPOCH_WRITES: ReadonlySet<string> = new Set([
   "profile_save", "profile_set_folder", "profile_set_pin", "profile_template_delete", "profile_template_save",
   "proxy_bulk_import", "proxy_bulk_save", "proxy_change_ip", "proxy_delete", "proxy_save",
   "ps_import_order",
+  "mihomo_config_preview",
   "proxy_full_test",
   "mihomo_start", "mihomo_restart", "proxy_sub_preview", "proxy_sub_add", "proxy_sub_delete", "proxy_sub_save",
   "tag_assign", "tag_delete", "tag_import", "tag_save",

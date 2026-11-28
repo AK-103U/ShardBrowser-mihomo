@@ -245,6 +245,8 @@ pub(crate) struct Subscription {
 }
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Catalog {
+    #[serde(default)]
+    pub chains: Vec<super::route::Chain>,
     pub subscriptions: Vec<Subscription>,
     pub nodes: Vec<Node>,
 }

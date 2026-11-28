@@ -3739,6 +3739,7 @@
   "settings.mihomoRunFailed": "Could not change Mihomo's running state",
   "settings.mihomoNotRunning": "Not running",
   "settings.mihomoRunningOne": "1 process running",
+  "settings.mihomoRunningCount": "Running processes: {count}",
   "settings.mihomoRunningMany": "{n} processes running",
   "settings.mihomoServingOne": "serving 1 profile",
   "settings.mihomoServingMany": "serving {n} profiles",

@@ -3739,6 +3739,7 @@
   "settings.mihomoRunFailed": "Не удалось изменить состояние Mihomo",
   "settings.mihomoNotRunning": "Не запущен",
   "settings.mihomoRunningOne": "Запущен 1 процесс",
+  "settings.mihomoRunningCount": "Запущено процессов: {count}",
   "settings.mihomoRunningMany": "Запущено: {n} {n|процесс|процесса|процессов}",
   "settings.mihomoServingOne": "обслуживает 1 профиль",
   "settings.mihomoServingMany": "обслуживает {n} {n|профиль|профиля|профилей}",

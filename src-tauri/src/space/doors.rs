@@ -367,6 +367,7 @@ const RULES: &[(&str, Need)] = &[
     ("mcp_download", Machine),
     ("runtime::runtime_status", Machine),
     ("mihomo::mihomo_status", Machine),
+    ("mihomo::mihomo_config_preview", Off),
     ("mihomo::mihomo_start", Off),
     ("mihomo::mihomo_stop", Machine),
     ("mihomo::mihomo_restart", Off),

@@ -339,7 +339,6 @@ pub fn launch_input(start: &Granted<Start>, cdp: Option<&Granted<Cookies>>, pass
         );
     }
 
-    let proxy = bound_proxy(&stored, profile_id, proxy::get)?;
     // Extensions from the library; an id the library no longer has is skipped.
     let (ext_ids, extensions) = stored
         .meta
@@ -360,7 +359,7 @@ pub fn launch_input(start: &Granted<Start>, cdp: Option<&Granted<Cookies>>, pass
         profile_id: profile_id.to_string(),
         stored,
         udd,
-        proxy,
+        proxy: None,
         extensions,
         library: crate::store::extensions_dir().ok().filter(|d| d.is_dir()),
         ext_ids,
@@ -601,7 +600,17 @@ struct Ready<'a> {
     change_ip: bool,
 }
 
-async fn start_browser(bin: &Path, input: LaunchInput, opts: &LaunchOpts<'_>) -> Result<LaunchOutcome> {
+async fn start_browser(bin: &Path, mut input: LaunchInput, opts: &LaunchOpts<'_>) -> Result<LaunchOutcome> {
+    let mut lease = None;
+    if !input.team {
+        if let Some(id) = input.stored.meta.proxy_id.as_deref().filter(|id| id.starts_with("mh-")) {
+            let owned = crate::mihomo::profiles::acquire(&input.profile_id, id).await?;
+            input.proxy = Some(owned.endpoint(id));
+            lease = Some(owned);
+        } else {
+            input.proxy = bound_proxy(&input.stored, &input.profile_id, proxy::get)?;
+        }
+    }
     // Read off the engine binary while the proxy is probed; once per engine version.
     let ext_alone = (!input.extensions.is_empty() || input.library.is_some()).then(|| {
         let bin = bin.to_path_buf();
@@ -609,7 +618,7 @@ async fn start_browser(bin: &Path, input: LaunchInput, opts: &LaunchOpts<'_>) ->
     });
     // Live UDP probe; QUIC/WebRTC gating uses current capability not stale cache.
     let proxy_udp_ok = if let Some(p) = input.proxy.as_ref() {
-        if matches!(p.kind, proxy::ProxyKind::Socks5) {
+        if lease.is_none() && matches!(p.kind, proxy::ProxyKind::Socks5) {
             match proxy::probe_udp(p).await {
                 Ok(ms) => {
                     eprintln!("[launcher] UDP relay OK ({ms} ms) for proxy {}", p.host);
@@ -814,6 +823,7 @@ async fn start_browser(bin: &Path, input: LaunchInput, opts: &LaunchOpts<'_>) ->
         cmd.creation_flags(0x08000000);
     }
     may_spawn(&profile_id)?;
+    if let Some(owned) = &lease { owned.check()?; }
     if let Some(s) = &remote {
         s.still_wanted()?;
     }
@@ -823,7 +833,7 @@ async fn start_browser(bin: &Path, input: LaunchInput, opts: &LaunchOpts<'_>) ->
         Some(_) => process::spawn_tied(cmd).await.context("start the ShardBrowser engine")?,
         None => (cmd.spawn().context("start the ShardBrowser engine")?, process::Tie::default()),
     };
-    let pid = Tracker::shared().track(profile_id.clone(), child, udd.clone(), exit, ext_ids);
+    let pid = Tracker::shared().track(profile_id.clone(), child, udd.clone(), exit, ext_ids, lease);
 
     if let Some(s) = &remote {
         s.spawned(tie, pid);

@@ -23,7 +23,7 @@ export function MihomoSection({ s, setS }: SettingsProps) {
   const [log, setLog] = useState<string[]>([]);
   const [restarting, setRestarting] = useState(false);
   const [selected, setSelected] = useState("");
-  const nodes = proxies.filter((p) => isNodeKind(p.kind));
+  const nodes = proxies.filter((p) => isNodeKind(p.kind) || p.kind === "chain");
   const nodeId = nodes.find((p) => p.id === selected)?.id ?? "";
 
   useEffect(() => { void proxyList().then(setProxies, () => setProxies([])); }, []);
@@ -65,10 +65,12 @@ export function MihomoSection({ s, setS }: SettingsProps) {
   const mode: ProcessMode = s.mihomo_process_mode ?? "shared";
   const level: LogLevel = s.mihomo_log_level ?? "warning";
   const running = st?.processes ?? 0;
+  const manual = st?.manual_running ?? (running > 0);
+  const manualPort = st?.ports.some((p) => !p.profile_id);
   const nowHelp = !st || running === 0
     ? t("settings.mihomoNotRunning")
     : st.ports.length === 0 ? t("settings.mihomoStandby")
-    : `${t("settings.mihomoRunningOne")} · ${st.ports.map(({ port }) => `SOCKS5 127.0.0.1:${port}`).join(", ")}`;
+    : `${t("settings.mihomoRunningCount", { count: running })} · ${[...new Set(st.ports.map(({ port }) => `SOCKS5 127.0.0.1:${port}`))].join(", ")}`;
   const changeRun = async (stop: boolean) => {
     setRestarting(true);
     try { if (stop) await mihomoStop(); else await mihomoStart(nodeId || null); }
@@ -149,25 +151,25 @@ export function MihomoSection({ s, setS }: SettingsProps) {
           help={nowHelp}
           control={() => (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {st?.installed && st.ports.length === 0 && nodes.length > 0 && (
+              {st?.installed && !manualPort && nodes.length > 0 && (
                 <div className="w-[240px]">
                   <SelectField aria-label={t("settings.mihomoNode")} value={nodeId} onChange={setSelected}
                     isSearchable options={[{ value: "", label: t("settings.mihomoNoExit") },
                       ...nodes.map((p) => ({ value: p.id, label: proxyLabel(p) }))]} />
                 </div>
               )}
-              {running > 0 && st?.ports.length === 0 && nodeId && (
+              {manual && !manualPort && nodeId && (
                 <Button variant="primary" mode="filled" size="xsmall" disabled={restarting} onClick={() => void changeRun(false)}>{t("settings.mihomoEnableExit")}</Button>
               )}
               <Button variant="primary" mode="filled" size="xsmall" disabled={restarting || !st?.installed}
-                onClick={() => void changeRun(running > 0)}>{running ? t("settings.mihomoStop") : t("settings.mihomoStart")}</Button>
+                onClick={() => void changeRun(manual)}>{manual ? t("settings.mihomoStop") : t("settings.mihomoStart")}</Button>
               <Button variant="neutral" mode="stroke" size="xsmall" onClick={openLog}>{t("settings.mihomoViewLog")}</Button>
               <Button
                 variant="neutral"
                 mode="stroke"
                 size="xsmall"
                 isLoading={restarting}
-                disabled={running === 0}
+                disabled={!manual}
                 onClick={() => void restart()}
               >
                 {t("settings.mihomoRestart")}

@@ -3739,6 +3739,7 @@
   "settings.mihomoRunFailed": "未能更改 Mihomo 运行状态",
   "settings.mihomoNotRunning": "未运行",
   "settings.mihomoRunningOne": "1 个进程运行中",
+  "settings.mihomoRunningCount": "运行中的进程：{count}",
   "settings.mihomoRunningMany": "{n} 个进程运行中",
   "settings.mihomoServingOne": "为 1 个配置提供本地端口",
   "settings.mihomoServingMany": "为 {n} 个配置提供本地端口",

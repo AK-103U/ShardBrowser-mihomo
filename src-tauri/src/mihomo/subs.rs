@@ -23,14 +23,10 @@ fn path() -> Result<std::path::PathBuf> {
 pub(crate) fn catalog() -> Result<Catalog> {
     Catalog::load(&path()?)
 }
-pub(super) fn node(id: &str) -> Result<Node> {
-    catalog()?
-        .nodes
-        .into_iter()
-        .find(|n| n.id == id)
-        .context("节点不存在或已删除")
-}
-fn change<T>(t: &Ticket, action: impl FnOnce(&mut Catalog) -> Result<T>) -> Result<T, String> {
+pub(super) fn change<T>(
+    t: &Ticket,
+    action: impl FnOnce(&mut Catalog) -> Result<T>,
+) -> Result<T, String> {
     static WRITE: Mutex<()> = Mutex::new(());
     let _g = WRITE.lock().map_err(err)?;
     let p = path().map_err(err)?;

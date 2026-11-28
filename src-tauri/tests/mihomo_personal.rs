@@ -3,6 +3,8 @@
 mod feed;
 #[path = "../src/mihomo/nodes.rs"]
 mod nodes;
+#[path = "../src/mihomo/route.rs"]
+mod route;
 #[path = "../src/mihomo/runner.rs"]
 mod runner;
 #[path = "../src/process/tie.rs"]
@@ -77,7 +79,12 @@ async fn actual_forward_and_stop() {
     let node = nodes::parse(yaml(addr.port()).as_bytes())
         .unwrap()
         .remove(0);
-    let mut run = Some(runner::launch(&exe, dir.path(), Some(&node)).await.unwrap());
+    let route = route::Route::single(&node).unwrap();
+    let mut run = Some(
+        runner::launch(&exe, dir.path(), Some(&route))
+            .await
+            .unwrap(),
+    );
     let port = run.as_ref().unwrap().port.unwrap();
     assert_ne!(port, addr.port());
     let remote = tokio::spawn(async move {
@@ -172,7 +179,12 @@ async fn trojan_test_while_standby() {
     let upstream = endpoint.local_addr().unwrap().port();
     let entry = serde_json::json!({"id":"", "name":"offline", "kind":"trojan", "host":"127.0.0.1", "port":upstream, "params":{"password":"offline-test","skip_cert":"true","sni":"localhost"}});
     let n: nodes::Node = serde_json::from_value(entry).unwrap();
-    let mut test = Some(runner::launch(&exe, dir.path(), Some(&n)).await.unwrap());
+    let route = route::Route::single(&n).unwrap();
+    let mut test = Some(
+        runner::launch(&exe, dir.path(), Some(&route))
+            .await
+            .unwrap(),
+    );
     let port = test.as_ref().unwrap().port.unwrap();
     let server = tokio::spawn(async move {
         let (s, _) = endpoint.accept().await.unwrap();
@@ -222,4 +234,135 @@ async fn trojan_test_while_standby() {
             .is_err()
     );
     runner::stop(&mut idle).await.unwrap();
+}
+
+fn chain(ids: &[&str]) -> route::Chain {
+    serde_json::from_value(serde_json::json!({"id":"mh-chain-test","name":"fixture","hops":ids}))
+        .unwrap()
+}
+
+#[test]
+fn chain_catalog_order_limits_and_masking() {
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.json");
+    std::fs::write(&path, br#"{"subscriptions":[],"nodes":[]}"#).unwrap();
+    let mut c = nodes::Catalog::load(&path).unwrap();
+    assert!(c.chains.is_empty());
+    c.chains.push(chain(&["second", "first"]));
+    c.store(&path).unwrap();
+    let c = nodes::Catalog::load(&path).unwrap();
+    let s = &c.chains[0];
+    assert_eq!(s.hops, ["second", "first"]);
+    let r = s
+        .resolve(3, |id| {
+            Ok(json!({"type":"http","server":id,"password":"fixture-secret"}))
+        })
+        .unwrap();
+    let config = route::config(Some(&r), "test");
+    assert_eq!(config["proxies"][0]["server"], "second");
+    assert_eq!(config["proxies"][1]["server"], "first");
+    assert_eq!(
+        config["proxies"][1]["dialer-proxy"],
+        config["proxies"][0]["name"]
+    );
+    assert!(!route::preview(&r, false)
+        .unwrap()
+        .contains("fixture-secret"));
+    assert!(route::preview(&r, true).unwrap().contains("fixture-secret"));
+    for bad in [
+        vec!["one"],
+        vec!["one", "one"],
+        vec!["one", "mh-chain-test"],
+        vec!["one", "two", "three", "four"],
+    ] {
+        assert!(chain(&bad).resolve(3, |_| Ok(json!({}))).is_err());
+    }
+    let e = s
+        .resolve(3, |id| {
+            if id == "first" {
+                anyhow::bail!("不存在")
+            } else {
+                Ok(json!({}))
+            }
+        })
+        .err()
+        .unwrap();
+    assert!(e.to_string().contains("第 2 跳"));
+}
+
+async fn read_head(s: &mut tokio::net::TcpStream) -> String {
+    let mut bytes = vec![];
+    while !bytes.ends_with(b"\r\n\r\n") {
+        bytes.push(s.read_u8().await.unwrap());
+        assert!(bytes.len() < 8192);
+    }
+    String::from_utf8(bytes).unwrap()
+}
+
+#[tokio::test]
+#[ignore = "仅使用显式指定的隔离版内核"]
+async fn actual_chain_uses_both_hops_in_order() {
+    use serde_json::json;
+    use tokio::net::TcpStream;
+    let exe = std::fs::canonicalize(std::env::var("MIHOMO_TEST_EXE").unwrap()).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let a = first.local_addr().unwrap();
+    let last = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let b = last.local_addr().unwrap();
+    let route=chain(&["first","last"]).resolve(3,|id|Ok(json!({"type":"http","server":"127.0.0.1","port":if id=="first"{a.port()}else{b.port()}}))).unwrap();
+    let mut owned = Some(
+        runner::launch(&exe, dir.path(), Some(&route))
+            .await
+            .unwrap(),
+    );
+    let port = owned.as_ref().unwrap().port.unwrap();
+    let first_task = tokio::spawn(async move {
+        let (mut inbound, _) = first.accept().await.unwrap();
+        let req = read_head(&mut inbound).await;
+        assert!(
+            req.starts_with(&format!("CONNECT {b} HTTP/1.")),
+            "第一跳没有拨第二跳"
+        );
+        let mut outbound = TcpStream::connect(b).await.unwrap();
+        inbound.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        let _ = tokio::io::copy_bidirectional(&mut inbound, &mut outbound).await;
+    });
+    let exit_task = tokio::spawn(async move {
+        let (mut inbound, _) = last.accept().await.unwrap();
+        let req = read_head(&mut inbound).await;
+        assert!(
+            req.starts_with("CONNECT 192.0.2.1:80 HTTP/1."),
+            "出口没收到最终目标"
+        );
+        inbound.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await.unwrap();
+        assert!(read_head(&mut inbound).await.starts_with("GET /order "));
+        inbound
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nAtoB!")
+            .await
+            .unwrap();
+    });
+    let c = reqwest::Client::builder()
+        .no_proxy()
+        .proxy(reqwest::Proxy::all(format!("socks5h://127.0.0.1:{port}")).unwrap())
+        .timeout(Duration::from_secs(5))
+        .build()
+        .unwrap();
+    let response = c
+        .get("http://192.0.2.1/order")
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert_eq!(response, "AtoB!");
+    runner::stop(&mut owned).await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        first_task.await.unwrap();
+        exit_task.await.unwrap();
+    })
+    .await
+    .unwrap();
 }

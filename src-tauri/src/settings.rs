@@ -6,6 +6,10 @@ use std::sync::Mutex;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Settings {
+    #[serde(default)]
+    pub chain_max_hops: Option<u8>,
+    #[serde(default)]
+    pub mihomo_process_mode: Option<String>,
     /// Absolute path to the ShardX executable.
     pub browser_path: Option<String>,
     /// Theme: "dark" (default) or "light".
@@ -107,6 +111,8 @@ static LOAD_ERROR: Mutex<Option<String>> = Mutex::new(None);
 /// The settings a fresh install starts with — the serde defaults, spelled out.
 fn defaults() -> Settings {
     Settings {
+        chain_max_hops: None,
+        mihomo_process_mode: None,
         browser_path: None,
         theme: default_theme(),
         geo_checker: Some("ip-api.com".into()),

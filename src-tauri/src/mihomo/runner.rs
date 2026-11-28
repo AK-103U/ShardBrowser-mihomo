@@ -1,7 +1,6 @@
-use super::nodes::Node;
+use super::route::{config as make_config, Route};
 use crate::process::{spawn_tied, Tie};
 use anyhow::{ensure, Context, Result};
-use serde_json::json;
 use std::{path::Path, process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncBufReadExt, BufReader},
@@ -17,6 +16,11 @@ pub struct Run {
     _dir: tempfile::TempDir,
 }
 pub static RUN: Mutex<Option<Run>> = Mutex::const_new(None);
+impl Run {
+    pub fn alive(&mut self) -> Result<bool> {
+        Ok(self.child.try_wait()?.is_none())
+    }
+}
 pub fn refresh(run: &mut Option<Run>) -> Result<()> {
     if let Some(r) = run {
         if r.child.try_wait()?.is_some() {
@@ -33,16 +37,11 @@ pub async fn stop(run: &mut Option<Run>) -> Result<()> {
     *run = None;
     Ok(())
 }
-pub async fn launch(exe: &Path, root: &Path, node: Option<&Node>) -> Result<Run> {
+pub async fn launch(exe: &Path, root: &Path, route: Option<&Route>) -> Result<Run> {
     let dir = tempfile::Builder::new().prefix("run-").tempdir_in(root)?;
     let config = tempfile::NamedTempFile::new_in(dir.path())?;
     let listener = format!("manual-{}", uuid::Uuid::new_v4());
-    let mut cfg = json!({"rules":["MATCH,REJECT"],"dns":{"enable":false},"geo-auto-update":false,"log-level":"info"});
-    if let Some(n) = node {
-        cfg["listeners"] = json!([{"name":listener,"type":"socks","listen":"127.0.0.1","port":0,"udp":false,"proxy":"selected"}]);
-        cfg["proxies"] = json!([n.outbound()?]);
-        cfg["rules"] = json!(["MATCH,selected"]);
-    }
+    let cfg = make_config(route, &listener);
     serde_json::to_writer(config.as_file(), &cfg)?;
     let mut cmd = Command::new(exe);
     cmd.arg("-d")
@@ -59,7 +58,7 @@ pub async fn launch(exe: &Path, root: &Path, node: Option<&Node>) -> Result<Run>
     let prefix = format!(" level=info msg=\"SOCKS[{listener}] proxy listening at: 127.0.0.1:");
     let ready = tokio::time::timeout(Duration::from_secs(8), async {
         while let Some(line) = lines.next_line().await? {
-            if node.is_none() && line.contains(" level=info msg=\"Initial configuration complete,")
+            if route.is_none() && line.contains(" level=info msg=\"Initial configuration complete,")
             {
                 return Ok(None);
             }
@@ -92,7 +91,7 @@ pub async fn launch(exe: &Path, root: &Path, node: Option<&Node>) -> Result<Run>
     drop(config);
     tokio::spawn(async move { while let Ok(Some(_)) = lines.next_line().await {} });
     Ok(Run {
-        id: node.map(|n| n.id.clone()),
+        id: route.map(|r| r.id.clone()),
         port,
         child,
         _tie: tie,
