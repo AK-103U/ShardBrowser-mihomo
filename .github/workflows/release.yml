@@ -107,6 +107,14 @@ jobs:
           restore-keys: |
             ${{ matrix.label }}-cargo-
 
+      # The cache above holds the whole target dir, so it brings back the
+      # installers of the build that saved it. "Collect bundles" takes every
+      # installer it finds, and latest.json refuses two of a kind, so the
+      # old ones have to go before this build adds its own.
+      - name: Drop installers left over from the cached build
+        shell: bash
+        run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+
       # Tauri needs WebKitGTK + a few X libs on Linux; nothing extra on
       # mac / windows runners.
       - name: Install Linux build deps
