@@ -111,7 +111,12 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
     if (status === "error") setStatus("idle");
   };
   // A node kind starts from its defaults; a classic kind has no node settings.
-  const setKind = (kind: ProxyKind) => patch(isNodeKind(kind) ? { kind, params: defaultParams(kind) } : { kind, params: undefined });
+  // Imported extra options belong to the protocol they came with.
+  const setKind = (kind: ProxyKind) => patch({
+    kind,
+    params: isNodeKind(kind) ? defaultParams(kind) : undefined,
+    extra: kind === opened?.kind ? opened.extra : undefined,
+  });
 
   /** Saves what was changed over the proxy as it is now, so a change made
    *  elsewhere meanwhile (a test filling in the country) survives. True when written. */
@@ -227,7 +232,7 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
           </div>
           {isNodeKind(draft.kind) ? (
             <>
-              <NodeFields kind={draft.kind} params={draft.params ?? {}} disabled={fromSub} onChange={(params) => {
+              <NodeFields kind={draft.kind} params={draft.params ?? {}} extra={draft.extra} disabled={fromSub} onChange={(params) => {
                 const start = draft.kind === "mieru" ? Number(params["port-range"]?.match(/^(\d+)-\d+$/)?.[1]) : NaN;
                 patch(start >= 1 && start <= 65535 ? { params, port: start } : { params });
               }} />

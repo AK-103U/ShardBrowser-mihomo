@@ -20,8 +20,12 @@ fn yaml_entry(v:&Value)->Result<Value>{
     Ok(json!(Node::from_value(v)?))
 }
 
+/// 能转换为 Mihomo 节点的分享链接协议，见 `links::parse`。
+const LINKS: &[&str] = &["vmess","vless","trojan","ss","ssr","tuic","anytls","hysteria2","hy2","hysteria2+realm","hy2+realm","hysteria","mierus"];
+
 pub(crate) fn parse(text:&str, fallback:ProxyKind)->Result<Vec<Value>> {
-    if let Some(rows)=nodes::paste(text)? {return rows.iter().enumerate().map(|(i,v)|yaml_entry(v).map_err(|e|anyhow::anyhow!("第 {} 个节点：{e}",i+1))).collect();}
+    let text=nodes::unwrap_base64(text);
+    if let Some(rows)=nodes::paste(&text)? {return rows.iter().enumerate().map(|(i,v)|yaml_entry(v).map_err(|e|anyhow::anyhow!("第 {} 个节点：{e}",i+1))).collect();}
     let mut out=Vec::new();
     for (i,line) in text.lines().enumerate(){
         let line=line.trim();
@@ -29,8 +33,10 @@ pub(crate) fn parse(text:&str, fallback:ProxyKind)->Result<Vec<Value>> {
         ensure!(out.len()<10000,"代理条数过多");
         let scheme=line.split_once("://").map(|(s,_)|s.to_ascii_lowercase());
         match scheme.as_deref(){
-            Some(s) if super::extra::KINDS.contains(&s)=>bail!("第 {} 行：此协议请使用 Mihomo 节点 YAML 导入",i+1),
-            Some(s) if s=="hy2" || nodes::supports(s)=>out.push(super::links::parse(line).and_then(|v|yaml_entry(&v)).map_err(|e|anyhow::anyhow!("第 {} 行：{e}",i+1))?),
+            Some(s) if LINKS.contains(&s)=>{
+                let rows=super::links::parse(line).and_then(|vs|vs.iter().map(yaml_entry).collect::<Result<Vec<_>>>()).map_err(|e|anyhow::anyhow!("第 {} 行：{e}",i+1))?;
+                out.extend(rows);
+            },
             Some("socks5"|"http"|"https")|None=>{
                 let normalized=if let Some((s,rest))=line.split_once("://"){format!("{}://{rest}",s.to_ascii_lowercase())}else{line.into()};
                 let rows=space::proxy::parse_bulk(&normalized,fallback.clone());
@@ -59,6 +65,9 @@ pub(crate) fn save(t:&Ticket,v:Value)->Result<Value,String>{
             let old=c.nodes.iter_mut().find(|x|x.id==n.id).context("节点不存在，或不能跨普通代理和节点修改类型")?;
             ensure!(old.subscription==n.subscription,"不能改变订阅归属");
             if old.subscription.is_some(){ ensure!(old.kind==n.kind && old.host==n.host && old.port==n.port && old.params==n.params,"订阅节点的连接设置只读"); }
+            // 附加选项只读：同协议沿用原值，换协议后不再适用。
+            n.extra=if old.kind==n.kind {old.extra.clone()} else {Default::default()};
+            n.outbound()?;
             *old=n.clone();
         }
         Ok(json!(n))
@@ -70,7 +79,7 @@ pub(crate) fn add(t:&Ticket,entries:Vec<Value>)->Result<usize,String>{
     let selected=entries.into_iter().map(node).collect::<Result<Vec<_>>>().map_err(subs::err)?;
     subs::change(t,|c|{
         let mut known=std::collections::HashSet::new();
-        let key=|n:&Node| (n.kind.clone(),n.host.clone(),n.port,n.params.clone(),n.udp.unwrap_or(true));
+        let key=|n:&Node| (n.kind.clone(),n.host.clone(),n.port,n.params.clone(),n.udp.unwrap_or(true),serde_json::to_string(&n.extra).unwrap_or_default());
         known.extend(c.nodes.iter().map(key));
         let mut count=0;
         for mut n in selected {

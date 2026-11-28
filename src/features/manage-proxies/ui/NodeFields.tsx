@@ -25,13 +25,19 @@ type Spec = {
 };
 
 const none: Opt = { value: "", label: "editNode.none", i18n: true };
-const NET: Opt[] = [
-  { value: "tcp", label: "TCP" }, { value: "ws", label: "WebSocket" }, { value: "grpc", label: "gRPC" },
-];
+const NET_LABEL: Record<string, string> = { tcp: "TCP", ws: "WebSocket", http: "HTTP", h2: "HTTP/2", grpc: "gRPC", xhttp: "XHTTP" };
+/// The transports Mihomo runs for a protocol (XHTTP is VLESS only).
+const net = (...values: string[]): Opt[] => values.map((value) => ({ value, label: NET_LABEL[value] }));
 const FP: Opt[] = ["chrome", "firefox", "safari", "edge", "ios", "random"].map((v) => ({ value: v, label: v }));
 const TLS: Opt = { value: "tls", label: "editNode.tls", i18n: true };
 const PASSWORD = "proxyEditor.passwordLabel";
 const isWs = (p: Params) => p.network === "ws";
+const isGrpc = (p: Params) => p.network === "grpc";
+const WS_GRPC: Spec[] = [
+  { key: "path", label: "editNode.path", mono: true, when: isWs },
+  { key: "ws_host", label: "editNode.wsHost", mono: true, when: isWs },
+  { key: "grpc_service", label: "editNode.grpcService", mono: true, when: isGrpc },
+];
 const hasTls = (p: Params) => !!p.security && p.security !== "none";
 const CERT: Spec = { key: "skip_cert", label: "editNode.skipCert", options: [
   { value: "false", label: "editNode.skipCertVerify", i18n: true },
@@ -42,28 +48,27 @@ const SPECS: Record<ShareNodeKind, Spec[]> = {
   vless: [
     { key: "uuid", label: "editNode.uuid", required: true, secret: true, mono: true },
     { key: "flow", label: "editNode.flow", options: [none, { value: "xtls-rprx-vision", label: "xtls-rprx-vision" }] },
-    { key: "network", label: "editNode.network", options: NET },
+    { key: "network", label: "editNode.network", options: net("tcp", "ws", "http", "h2", "grpc", "xhttp") },
     { key: "security", label: "editNode.security", options: [none, TLS, { value: "reality", label: "editNode.reality", i18n: true }] },
     { key: "sni", label: "editNode.sni", mono: true, when: hasTls },
     { key: "fp", label: "editNode.fp", options: FP, when: hasTls },
     { key: "pbk", label: "editNode.pbk", required: true, mono: true, full: true, when: (p) => p.security === "reality" },
     { key: "sid", label: "editNode.sid", mono: true, when: (p) => p.security === "reality" },
-    { key: "path", label: "editNode.path", mono: true, when: isWs },
-    { key: "ws_host", label: "editNode.wsHost", mono: true, when: isWs },
+    ...WS_GRPC,
   ],
   vmess: [
     { key: "uuid", label: "editNode.uuid", required: true, secret: true, mono: true },
     { key: "alter_id", label: "editNode.alterId", mono: true },
     { key: "cipher", label: "editNode.cipher", options: ["auto", "aes-128-gcm", "chacha20-poly1305", "none"].map((v) => ({ value: v, label: v })) },
-    { key: "network", label: "editNode.network", options: NET },
+    { key: "network", label: "editNode.network", options: net("tcp", "ws", "http", "h2", "grpc") },
     { key: "security", label: "editNode.security", options: [none, TLS] },
     { key: "sni", label: "editNode.sni", mono: true, when: (p) => p.security === "tls" },
-    { key: "path", label: "editNode.path", mono: true, when: isWs },
-    { key: "ws_host", label: "editNode.wsHost", mono: true, when: isWs },
+    ...WS_GRPC,
   ],
   trojan: [
     { key: "password", label: PASSWORD, required: true, secret: true, mono: true },
-    { key: "network", label: "editNode.network", options: NET.slice(0, 3) },
+    { key: "network", label: "editNode.network", options: net("tcp", "ws", "grpc") },
+    ...WS_GRPC,
     { key: "sni", label: "editNode.sni", mono: true },
     { key: "fp", label: "editNode.fp", options: FP },
     CERT,
@@ -110,15 +115,25 @@ export function missingNodeField(kind: NodeKind, params: Params): string | null 
   return null;
 }
 
+/// Where each imported option this form has no field for sits ("ws-opts.headers.User-Agent").
+const keptPaths = (v: Record<string, unknown>, pre = ""): string[] =>
+  Object.entries(v).flatMap(([k, x]) => x && typeof x === "object" && !Array.isArray(x) && Object.keys(x).length > 0
+    ? keptPaths(x as Record<string, unknown>, `${pre}${k}.`)
+    : [`${pre}${k}`]);
+
 /// The protocol settings of a Mihomo node, in a two-column grid. Secrets get
-/// an eye; a disabled set (a subscription's node) is read-only.
-export function NodeFields({ kind, params, onChange, disabled = false }: {
+/// an eye; a disabled set (a subscription's node) is read-only. `extra` is
+/// what an import had beyond these fields: named here, kept as it was, its
+/// values only in the Mihomo config (which masks secrets).
+export function NodeFields({ kind, params, extra, onChange, disabled = false }: {
   kind: NodeKind;
   params: Params;
+  extra?: Record<string, unknown>;
   onChange: (params: Params) => void;
   disabled?: boolean;
 }) {
   const t = useT();
+  const kept = extra ? keptPaths(extra) : [];
   const shown: Spec[] = isYamlNodeKind(kind)
     ? Object.keys(params).map((key) => ({ key, label: key, literal: true, secret: privateNodeParam(key), mono: true }))
     : SPECS[kind].filter((s) => !s.when || s.when(params));
@@ -140,6 +155,13 @@ export function NodeFields({ kind, params, onChange, disabled = false }: {
       {params.skip_cert === "true" && (
         <p className="m-0 -mt-2 text-secondary text-error-text">{t("editNode.skipCertWarn")}</p>
       )}
+      {kept.length > 0 && (
+        <div className="flex flex-col gap-1">
+          <p className="m-0 text-secondary text-text-sub-600">{t("editNode.kept")}</p>
+          <p className="m-0 break-all text-mono text-text-strong-950">{kept.join(", ")}</p>
+          <p className="m-0 text-secondary text-text-soft-400">{t("editNode.keptHelp")}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -151,13 +173,15 @@ function ParamField({ spec, value, onChange, disabled }: { spec: Spec; value: st
   const label = `${field}${spec.required ? " *" : ""}`;
   // A select: the options' words are translated only where they are keys.
   if (spec.options) {
+    // An imported value this list lacks (a fingerprint like "360") stays shown and kept.
+    const options = !value || spec.options.some((o) => o.value === value) ? spec.options : [...spec.options, { value, label: value }];
     return (
       <SelectField
         label={label}
         value={value}
         disabled={disabled}
         onChange={onChange}
-        options={spec.options.map((o) => ({ value: o.value, label: o.i18n ? t(o.label) : o.label }))}
+        options={options.map((o) => ({ value: o.value, label: o.i18n ? t(o.label) : o.label }))}
       />
     );
   }

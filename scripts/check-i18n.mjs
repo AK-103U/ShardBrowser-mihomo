@@ -30,7 +30,7 @@ const KEEP = new Set([
   "WebGPU", "WebRTC", "TLS", "CDP", "API", "JSON", "Cookie", "User-Agent",
   "macOS", "MacOS", "Windows", "Windows 10", "Windows 11", "Linux", "Android",
   "iOS", "IOS", "X", "Y", "ISP", "Do Not Track", "Esc", "Enter", "Ctrl", "Space", "Home", "End", "Delete", "Shift",
-  "WebSocket", "HTTP/2", "gRPC",
+  "WebSocket", "HTTP/2", "gRPC", "XHTTP",
   "Authorization: Bearer …", "Content-Type: application/json",
   "BlockedByClient / AccessDenied / …", ", UDP ✓", ", UDP ✗",
 ]);

@@ -201,6 +201,17 @@ function b64(s: string): string {
 }
 const dec = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
 
+/** v2rayN 式订阅：整段 Base64（可折行）解出链接列表；不是这种格式时原样返回。 */
+export function unwrapBase64(text: string): string {
+  if (text.includes("://")) return text;
+  const compact = text.replace(/\s+/g, "");
+  if (!compact || !/^[A-Za-z0-9+/_-]+=*$/.test(compact)) return text;
+  try {
+    const out = b64(compact.replace(/=+$/, ""));
+    return out.includes("://") ? out.replace(/^﻿/, "") : text;
+  } catch { return text; }
+}
+
 function node(kind: ProxyKind, name: string, host: string, port: number, params: Record<string, string>): ProxyEntry {
   return {
     id: `px-${newId().slice(0, 6)}`, name: name || `${host}:${port}`, kind, host, port, username: "", password: "",
@@ -355,6 +366,8 @@ function yamlOf(p: ProxyEntry, reveal: boolean, name = `px-${p.id.replace(/^px-/
     if (P.skip_cert) L.push(`    skip-cert-verify: ${P.skip_cert === "true"}`);
   }
   if (isNodeKind(p.kind)) L.push(`    udp: ${p.udp !== false}`);
+  // 导入时保留的其他选项：值未必公开，预览只在显示密钥时给出原值。
+  for (const [k, v] of Object.entries(p.extra ?? {})) L.push(`    ${k}: ${reveal ? JSON.stringify(v) : "\"••••••\""}`);
   if (dialer) L.push(`    dialer-proxy: ${dialer}`);
   return L;
 }

@@ -14,7 +14,7 @@ import { alreadyInLibrary, extProfileClosed, extUpdateHandlers, importSame } fro
 import { teamNew, teamSave } from "./teamProjects";
 import { openSessions, resendUnsent, sessionEnded } from "./teamSessions";
 import { intoTeamTrash, teamTrashHandlers } from "./teamTrash";
-import { guessCountry, mihomoHandlers, parseShareLine, testViaMihomo } from "./mihomo";
+import { guessCountry, mihomoHandlers, parseShareLine, testViaMihomo, unwrapBase64 } from "./mihomo";
 import { parseClashYaml } from "./nodeYaml";
 import { sameProxy } from "../../entities/proxy/lib/identity";
 import { chainProblem, isChain, proxiesById, viaMihomo } from "../../entities/proxy/lib/kinds";
@@ -162,7 +162,9 @@ function testSnapshot(entry: ProxyEntry, previous?: ProxyTestSnapshot): ProxyTes
 }
 
 /** `host:port`, `host:port:user:pass`, `user:pass@host:port`, `socks5://user:pass@host:port`. */
-function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
+function parseProxyLines(input: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
+  // A v2rayN subscription body: the links as one Base64 block.
+  const text = unwrapBase64(input);
   // A Clash/Mihomo config's `proxies:` list, as a whole.
   const yaml = parseClashYaml(text);
   if (yaml) return yaml;

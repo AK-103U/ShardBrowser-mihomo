@@ -43,6 +43,18 @@ test("未知协议或格式错误不给出部分结果，也不回显凭据", ()
   assert.equal(parseClashYaml("anytls://fixture@localhost:443"), null);
 });
 
+test("读不懂的字段原样留在 extra，绕开本地链路的字段整条拒绝", () => {
+  const [row] = parseClashYaml([
+    "{type: vless, server: node.invalid, port: 443, uuid: fixture, tls: true, tfo: true, network: xhttp,",
+    " skip-cert-verify: 'true', ws-opts: {path: /w, headers: {Host: h.invalid, User-Agent: ua}}, smux: {enabled: true}}",
+  ].join(""))!;
+  assert.equal(row.params?.network, "xhttp");
+  assert.equal(row.params?.skip_cert, "true");
+  assert.equal(row.params?.ws_host, "h.invalid");
+  assert.deepEqual(row.extra, { tfo: true, "ws-opts": { headers: { "User-Agent": "ua" } }, smux: { enabled: true } });
+  assert.throws(() => parseClashYaml(`${block}\ndialer-proxy: DIRECT`));
+});
+
 test("身份比较不依赖键顺序，但区分凭据和 UDP", () => {
   const [row] = parseClashYaml(block)!;
   assert.equal(sameProxy(row, { ...row, params: Object.fromEntries(Object.entries(params).reverse()) }), true);

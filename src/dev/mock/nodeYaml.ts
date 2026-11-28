@@ -15,6 +15,14 @@ const paramNames: Record<string, string> = {
   "idle-session-check-interval": "idle_session_check_interval", "idle-session-timeout": "idle_session_timeout", "min-idle-session": "min_idle_session",
 };
 const common = new Set(["name", "server", "port", "type", "udp"]);
+// 与桌面端 nodes.rs 一致：这些字段会绕开本地链路，整条节点不导入。
+const blocked = ["dialer-proxy", "interface-name", "routing-mark"];
+const boolish = (v: unknown) => v === true || v === "true" ? "true" : v === false || v === "false" ? "false" : bad();
+/// 已读进 params 的子字段之外的部分，留给 extra 原样保存。
+const rest = (v: MapValue, used: string[]): MapValue | null => {
+  const r = Object.fromEntries(Object.entries(v).filter(([k]) => !used.includes(k)));
+  return Object.keys(r).length ? r : null;
+};
 
 function entry(v: unknown): ProxyEntry {
   if (!map(v)) return bad();
@@ -34,33 +42,41 @@ function entry(v: unknown): ProxyEntry {
   // 扩展节点由桌面内核验证，开发预览不把未经验证的配置标记为导入成功。
   if (isYamlNodeKind(kind)) throw new Error("此协议请在桌面版导入 YAML");
   if (v.udp != null && typeof v.udp !== "boolean") return bad();
+  if (blocked.some((k) => v[k] != null)) throw new Error("节点设置了绕开本地链路的选项，未导入");
   const params: Record<string, string> = {};
+  // 读不懂的字段原样保留（开发预览只做浅层处理，深层校验在桌面端）。
+  const extra: MapValue = {};
   for (const [k, value] of Object.entries(v)) {
-    if (common.has(k)) continue;
+    if (common.has(k) || value == null) continue;
     if (Object.prototype.hasOwnProperty.call(paramNames, k)) {
-      if (k === "skip-cert-verify" && typeof value !== "boolean") return bad();
-      params[paramNames[k]] = scalar(value);
+      params[paramNames[k]] = k === "skip-cert-verify" ? boolish(value) : scalar(value);
     } else if (k === "alpn" && Array.isArray(value)) params.alpn = value.map(text).join(",");
     else if (k === "tls" && typeof value === "boolean") { if (value && !params.security) params.security = "tls"; }
-    else if (k === "reality-opts" && map(value) && Object.keys(value).every((x) => ["public-key", "short-id"].includes(x))) {
+    else if (k === "reality-opts" && map(value) && value["public-key"] != null) {
       params.security = "reality"; params.pbk = text(value["public-key"]);
       if (value["short-id"] != null) params.sid = scalar(value["short-id"]);
-    } else if (k === "grpc-opts" && map(value) && Object.keys(value).every((x) => x === "grpc-service-name")) params.grpc_service = text(value["grpc-service-name"]);
-    else if (k === "ws-opts" && map(value) && Object.keys(value).every((x) => ["path", "headers"].includes(x))) {
+      const r = rest(value, ["public-key", "short-id"]); if (r) extra[k] = r;
+    } else if (k === "grpc-opts" && map(value)) {
+      if (value["grpc-service-name"] != null) params.grpc_service = text(value["grpc-service-name"]);
+      const r = rest(value, ["grpc-service-name"]); if (r) extra[k] = r;
+    } else if (k === "ws-opts" && map(value)) {
       if (value.path != null) params.path = text(value.path);
-      if (value.headers != null) {
-        if (!map(value.headers) || Object.keys(value.headers).some((x) => x !== "Host")) return bad();
-        params.ws_host = text(value.headers.Host);
-      }
-    } else return bad();
+      const headers = map(value.headers) ? value.headers : null;
+      if (headers?.Host != null) params.ws_host = text(headers.Host);
+      const r = rest(value, ["path", "headers"]) ?? {};
+      const h = headers && rest(headers, ["Host"]);
+      if (h) r.headers = h;
+      if (Object.keys(r).length) extra[k] = r;
+    } else extra[k] = value;
   }
   const required = kind === "ss" ? ["cipher", "password"] : kind === "tuic" ? ["uuid", "password"] : [kind === "vless" || kind === "vmess" ? "uuid" : "password"];
-  if (required.some((k) => !params[k]) || (params.network && !["tcp", "ws", "grpc"].includes(params.network))) return bad();
+  const nets = kind === "vless" ? ["tcp", "ws", "http", "h2", "grpc", "xhttp"] : ["tcp", "ws", "http", "h2", "grpc"];
+  if (required.some((k) => !params[k]) || (params.network && !nets.includes(params.network))) return bad();
   if (kind === "hysteria2" && params.ports && !params.ports.split(",").every((s) => {
     const m = /^(\d+)(?:-(\d+))?$/.exec(s);
     return m && +m[1] > 0 && +m[1] <= +(m[2] ?? m[1]) && +(m[2] ?? m[1]) <= 65535;
   })) return bad();
-  return { ...base, params, udp: v.udp !== false, subscription: null };
+  return { ...base, params, ...(Object.keys(extra).length ? { extra } : {}), udp: v.udp !== false, subscription: null };
 }
 
 export function parseClashYaml(input: string): ProxyEntry[] | null {

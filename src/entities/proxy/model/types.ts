@@ -24,6 +24,11 @@ export type ProxyEntry = {
    *  obfs_password, alter_id, congestion, alpn, plugin, up, down,
    *  skip_cert). Empty for SOCKS5 and HTTP. */
   params?: Record<string, string>;
+  /** A node's imported Mihomo options that `params` has no name for (tfo,
+   *  ech-opts, smux, extra headers…), kept as they came and merged under
+   *  `params` into the config. Read-only: Save keeps the stored ones, and a
+   *  change of kind drops them. */
+  extra?: Record<string, unknown>;
   /** A chain's hops: proxy ids in order, the first nearest this computer,
    *  the last the exit websites see. Never a chain, never one id twice; at
    *  least 2, at most the Settings limit (3 by default). Only for kind "chain";

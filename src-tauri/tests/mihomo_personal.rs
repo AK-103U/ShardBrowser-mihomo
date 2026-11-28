@@ -73,7 +73,7 @@ fn share_protocol_configs_pass_fixed_kernel() {
     let vm=STANDARD.encode(json!({"v":"2","ps":"test","net":"tcp","add":"127.0.0.1","port":443,"id":UUID}).to_string());
     let ss=STANDARD.encode("aes-128-gcm:fixture");
     for l in ["hy2://fixture@127.0.0.1:23001/?mport=23001-24000&up=1000&down=1000".into(),"anytls://fixture@127.0.0.1:443/?idle-session-timeout=11".into(),format!("vless://{UUID}@127.0.0.1:443"),format!("vmess://{vm}"),"trojan://fixture@127.0.0.1:443".into(),format!("ss://{ss}@127.0.0.1:8388"),format!("tuic://{UUID}:fixture@127.0.0.1:443?alpn=h3")] {
-        let n=nodes::Node::from_value(&links::parse(&l).unwrap()).unwrap();let r=route::Route::single(&n).unwrap();let d=tempfile::tempdir().unwrap();let file=d.path().join("config.yaml");std::fs::write(&file,route::preview(&r,true).unwrap()).unwrap();
+        let n=nodes::Node::from_value(&links::parse(&l).unwrap()[0]).unwrap();let r=route::Route::single(&n).unwrap();let d=tempfile::tempdir().unwrap();let file=d.path().join("config.yaml");std::fs::write(&file,route::preview(&r,true).unwrap()).unwrap();
         let result=std::process::Command::new(&exe).arg("-t").arg("-d").arg(d.path()).arg("-f").arg(file).output().unwrap();assert!(result.status.success(),"{}: {}",n.kind,String::from_utf8_lossy(&result.stdout));
     }
 }

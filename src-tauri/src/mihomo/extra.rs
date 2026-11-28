@@ -1,10 +1,10 @@
 //! Outbound types that are imported from Mihomo YAML instead of share links.
 //!
-//! The schema here is pinned to Mihomo v1.19.34 (`adapter/outbound`).  Only the
-//! fields listed below are accepted, and every value is checked before it is
-//! written to the generated config: no arbitrary JSON objects are forwarded.
-//! File paths, scripts, controllers, interfaces and dialers are deliberately
-//! absent from every allowlist.
+//! The schema here is pinned to Mihomo v1.19.34 (`adapter/outbound`).  The
+//! fields listed below are edited as parameters and every value is checked
+//! before it is written to the generated config.  Any other field stays in
+//! `Node::extra` verbatim; `nodes.rs` rejects dialers, interfaces and local
+//! certificate files there.
 
 use anyhow::{bail, ensure, Context, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -16,6 +16,7 @@ use std::collections::BTreeMap;
 pub(crate) const KINDS: &[&str] = &["ssr", "snell", "hysteria", "ssh", "wireguard", "mieru"];
 
 /// Common outbound keys are owned by `Node`, never by this parameter map.
+#[cfg(test)]
 const COMMON: &[&str] = &["name", "type", "server", "port", "udp"];
 const MAX_TEXT: usize = 8192;
 
@@ -351,21 +352,12 @@ fn canonical(kind: &str) -> Result<&'static str> {
 /// Extract the protocol-specific fields of a Mihomo node.
 ///
 /// `name`, `type`, `server`, `port` and `udp` belong to `Node` and are skipped.
-/// Any other key must be on the protocol's allowlist; unknown keys are an
-/// error rather than something silently dropped or blindly copied.
+/// Keys outside the protocol's list are left for `Node::extra`; a listed key
+/// with an invalid value is still an error, because Mihomo rejects it too.
 pub(crate) fn params(kind: &str, v: &Value) -> Result<BTreeMap<String, String>> {
     let kind = canonical(kind)?;
     let obj = v.as_object().context("节点必须为 JSON 对象")?;
     let fields = spec(kind);
-    for key in obj.keys() {
-        if COMMON.contains(&key.as_str()) {
-            continue;
-        }
-        ensure!(
-            fields.iter().any(|field| field.key == key.as_str()),
-            "{kind} 节点包含不支持的字段"
-        );
-    }
     let mut out = BTreeMap::new();
     for field in fields {
         if let Some(value) = obj.get(field.key).filter(|value| !value.is_null()) {
@@ -907,6 +899,11 @@ mod tests {
         STANDARD.encode([7u8; 32])
     }
 
+    /// 整个节点的导入结果：未列出的字段留在 `Node::extra`，由 nodes.rs 统一拦截。
+    fn node(v: Value) -> Result<super::super::nodes::Node> {
+        super::super::nodes::Node::from_value(&v)
+    }
+
     fn base(kind: &str) -> Value {
         json!({
             "name": "fixture",
@@ -949,7 +946,9 @@ mod tests {
         assert_eq!(out["protocol"], "auth_aes128_md5");
 
         assert!(params("ssr", &json!({"type":"ssr","cipher":"aes-128-gcm","obfs":"plain","protocol":"origin","password":"x"})).is_err());
-        assert!(params("ssr", &json!({"type":"ssr","cipher":"aes-256-cfb","obfs":"plain","protocol":"origin","password":"x","plugin":"v2ray-plugin"})).is_err());
+        // Keys outside the list are left to `Node::extra`, not parameters.
+        let p = params("ssr", &json!({"type":"ssr","cipher":"aes-256-cfb","obfs":"plain","protocol":"origin","password":"x","group":"g"})).unwrap();
+        assert!(!p.contains_key("group"));
         let mut missing = base("ssr");
         assert!(emit("ssr", &BTreeMap::new(), &mut missing).is_err());
     }
@@ -1007,13 +1006,10 @@ mod tests {
             })
         )
         .is_err());
-        assert!(params(
-            "snell",
-            &json!({
-                "type":"snell","server":"example.invalid","port":443,"psk":"0123456789ab",
-                "private-key":"x"
-            })
-        )
+        assert!(node(json!({
+            "type":"snell","server":"example.invalid","port":443,"psk":"0123456789ab",
+            "private-key":"x"
+        }))
         .is_err());
 
         // v1/v2 cannot UDP; the generic Node default of true is corrected.
@@ -1072,11 +1068,10 @@ mod tests {
             &json!({"type":"hysteria","up":"10 Mbps","down":"10 Mbps","auth":"not base64"})
         )
         .is_err());
-        assert!(params(
-            "hysteria",
-            &json!({"type":"hysteria","up":"10 Mbps","down":"10 Mbps","fingerprint":"x"})
-        )
-        .is_err());
+        let pinned = |fp: &str| node(json!({"type":"hysteria","server":"example.invalid","port":443,"up":"10 Mbps","down":"10 Mbps","fingerprint":fp}));
+        assert!(pinned("x").is_err());
+        assert!(pinned(&STANDARD.encode([1u8; 32])).is_err());
+        assert_eq!(pinned(&"AB:".repeat(32)[..95]).unwrap().extra["fingerprint"], "AB:".repeat(32)[..95]);
         assert!(params("hysteria", &json!({"type":"hysteria","up":"10 Mbps","down":"10 Mbps","protocol":"udp","obfs-protocol":"faketcp"})).is_ok());
         let conflict = params("hysteria", &json!({"type":"hysteria","up":"10 Mbps","down":"10 Mbps","protocol":"udp","obfs-protocol":"faketcp"})).unwrap();
         let mut out2 = base("hysteria");
@@ -1084,7 +1079,7 @@ mod tests {
     }
 
     #[test]
-    fn ssh_is_password_only() {
+    fn ssh_needs_a_password_and_no_key_file() {
         let raw = json!({
             "type": "ssh", "server": "example.invalid", "port": 22,
             "username": "user", "password": "secret", "udp": false
@@ -1095,14 +1090,12 @@ mod tests {
         assert_eq!(out["username"], "user");
         assert_eq!(out["password"], "secret");
 
-        assert!(params(
-            "ssh",
-            &json!({
-                "type":"ssh","server":"example.invalid","port":22,
-                "username":"user","private-key":"marker"
-            })
-        )
-        .is_err());
+        let keyed = |key: &str| node(json!({
+            "type":"ssh","server":"example.invalid","port":22,
+            "username":"user","password":"secret","private-key":key
+        }));
+        assert!(keyed("marker").is_err());
+        assert!(keyed("-----BEGIN OPENSSH PRIVATE KEY-----\nAAAA\n-----END OPENSSH PRIVATE KEY-----\n").is_ok());
         let mut missing = base("ssh");
         let no_password = params(
             "ssh",
@@ -1170,14 +1163,14 @@ mod tests {
         .unwrap();
         let mut missing = base("wireguard");
         assert!(emit("wireguard", &no_ip, &mut missing).is_err());
-        assert!(params(
-            "wireguard",
-            &json!({
-                "type":"wireguard","server":"example.invalid","port":51820,
-                "private-key":key,"public-key":key,"ip":"10.0.0.2","peers":[]
-            })
-        )
-        .is_err());
+        // 顶层 private-key 是 WireGuard 密钥，不按证书文件拦截；peers 原样保留。
+        let n = node(json!({
+            "type":"wireguard","server":"example.invalid","port":51820,
+            "private-key":key,"public-key":key,"ip":"10.0.0.2","peers":[]
+        }))
+        .unwrap();
+        assert_eq!(n.extra["peers"], json!([]));
+        assert_eq!(n.outbound().unwrap()["private-key"], key);
     }
 
     #[test]
@@ -1203,15 +1196,13 @@ mod tests {
             })
         )
         .is_err());
-        assert!(params(
-            "mieru",
-            &json!({
-                "type":"mieru","server":"example.invalid","port":443,
-                "transport":"TCP","username":"u","password":"p",
-                "traffic-pattern":"opaque"
-            })
-        )
-        .is_err());
+        let n = node(json!({
+            "type":"mieru","server":"example.invalid","port":443,
+            "transport":"TCP","username":"u","password":"p",
+            "traffic-pattern":"opaque"
+        }))
+        .unwrap();
+        assert_eq!(n.extra["traffic-pattern"], "opaque");
         assert!(params(
             "mieru",
             &json!({
@@ -1240,7 +1231,7 @@ mod tests {
             "ssh",
             &json!({
                 "type":"ssh","server":"example.invalid","port":22,
-                "username":"user","password":"marker-secret","private-key":"marker-key"
+                "username":"user","password":["marker-secret"],"private-key":"marker-key"
             }),
         )
         .unwrap_err()
@@ -1260,6 +1251,7 @@ mod tests {
         top.as_object_mut()
             .unwrap()
             .insert(unknown.to_string(), json!("x"));
+        assert!(!params("ssh", &top).unwrap().contains_key(unknown));
         let mut opts = Map::new();
         opts.insert(unknown.to_string(), json!("x"));
         let mut nested = json!({
@@ -1272,7 +1264,6 @@ mod tests {
                 unknown,
                 json!({"type":"ssh","server":"example.invalid","port":22}),
             ),
-            ("ssh", top),
             ("snell", nested),
         ] {
             let error = params(kind, &value).unwrap_err().to_string();
