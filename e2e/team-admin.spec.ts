@@ -18,7 +18,7 @@ test("the guide shows how to run the server either way and joins as admin, then 
   // Docker: the run line, then where its token is (the container's log).
   const commands = guide.locator("[data-command]");
   await expect(commands).toHaveCount(2);
-  await expect(commands.nth(0)).toContainText("ghcr.io/proxyshard/shardbrowser-team-server:latest");
+  await expect(commands.nth(0)).toContainText("ghcr.io/ak-103u/shardbrowser-team-server:latest");
   await expect(commands.nth(0)).toContainText("SHARDBROWSER_TEAM_BIND=0.0.0.0:8787");
   await expect(commands.nth(0)).not.toContainText("SHARDBROWSER_TEAM_NAME");
   await expect(commands.nth(1)).toHaveText("docker logs shardbrowser-team");

@@ -1,6 +1,6 @@
 // The team server as the release publishes it: the guide's commands name these.
 // Neither is published yet; release.yml has to build and push them under these names.
-export const TEAM_SERVER_IMAGE = "ghcr.io/proxyshard/shardbrowser-team-server:latest";
+export const TEAM_SERVER_IMAGE = "ghcr.io/ak-103u/shardbrowser-team-server:latest";
 export const TEAM_SERVER_BINARY = "shardbrowser-team-server";
 export const TEAM_SERVER_PORT = 8787;
 /** The container's name in the Docker command, which `docker logs` reads back. */

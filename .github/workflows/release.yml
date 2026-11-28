@@ -21,7 +21,7 @@
 #   * the team server — shardbrowser-team-server-{linux-x64,linux-arm64,macos-arm64}.tar.gz
 #     and shardbrowser-team-server.exe (Windows x64), each holding the program
 #     under the name the launcher's guide runs; its image goes to
-#     ghcr.io/proxyshard/shardbrowser-team-server. Separate jobs: a failure
+#     ghcr.io/ak-103u/shardbrowser-team-server. Separate jobs: a failure
 #     there never holds the launcher's release back. Whatever of it built is
 #     attached and named in the notes; :latest moves only on a pushed vX.Y.Z tag.
 #
@@ -406,11 +406,13 @@ jobs:
           body: |
             ## Install
 
-            * **macOS** (Apple Silicon — M1/M2/M3/M4) — download the `.dmg` and drag *ShardBrowser Launcher.app* to Applications.  The app is signed with an Apple Developer ID and notarized, so it opens like any other app.
+            This is the Mihomo fork of ShardBrowser (VLESS / VMess / Trojan / SS / Hysteria2 / TUIC nodes, subscriptions and chains). It updates itself from this repository's releases.
+
+            * **macOS** (Apple Silicon — M1/M2/M3/M4) — download the `.dmg` and drag *ShardBrowser Launcher.app* to Applications.  This build is **not** signed with an Apple Developer ID, so run `xattr -cr "/Applications/ShardBrowser Launcher.app"` once in Terminal before the first launch (otherwise macOS reports the app as damaged).
             * **Windows** — `.msi` installer, or the installer-free **portable** `ShardBrowser-Launcher-portable-win-x64.exe` (just run it — needs the Evergreen WebView2 runtime, preinstalled on Windows 10/11).  SmartScreen will warn: *More info* → *Run anyway* (the build isn't signed with Authenticode).
             * **Linux** — `.AppImage` (`chmod +x` and run) or `.deb` (`sudo apt install ./...deb`).
 
-            On first launch the launcher downloads the patched browser engine, Widevine CDM and a starter library of 220 device profiles from our CDN.  After that it boots straight to the workspace.
+            On first launch the launcher downloads the patched browser engine, Widevine CDM and a starter library of 220 device profiles from the upstream ShardBrowser CDN.  After that it boots straight to the workspace.
           files: dist/*
 
   # ---- the team server ----
@@ -528,7 +530,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.tag.outputs.tag }}
-          IMAGE: ghcr.io/proxyshard/shardbrowser-team-server
+          IMAGE: ghcr.io/ak-103u/shardbrowser-team-server
           IMAGE_TAGGED: ${{ needs.team-server-manifest.result == 'success' }}
           IMAGE_VERSION: ${{ needs.team-server-manifest.outputs.version }}
           IMAGE_LATEST: ${{ needs.team-server-manifest.outputs.latest }}
@@ -601,7 +603,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/proxyshard/shardbrowser-team-server
+      IMAGE: ghcr.io/ak-103u/shardbrowser-team-server
 
     steps:
       - name: Checkout
@@ -651,7 +653,7 @@ jobs:
       contents: read
       packages: write
     env:
-      IMAGE: ghcr.io/proxyshard/shardbrowser-team-server
+      IMAGE: ghcr.io/ak-103u/shardbrowser-team-server
     outputs:
       version: ${{ steps.tags.outputs.version }}
       latest: ${{ steps.tags.outputs.latest }}

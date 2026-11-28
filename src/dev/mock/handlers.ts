@@ -456,7 +456,7 @@ export const handlers: Record<string, Handler> = {
     ctx.emit("runtime:done");
     return handlers.runtime_status({}, ctx);
   },
-  launcher_update_check: () => ({ current: "2.0.3", latest: "2.0.3", update_available: false, release_url: "https://github.com/ProxyShard/ShardBrowser/releases/latest" }),
+  launcher_update_check: () => ({ current: "2.0.3", latest: "2.0.3", update_available: false, release_url: "https://github.com/AK-103U/ShardBrowser-mihomo/releases/latest" }),
   // `window.__shardxMockLauncherOffer = { current, version, installable, release_url }` stands in for a newer
   // launcher; the download counts up, and Apply leaves `window.__shardxMockLauncherApplied` set.
   launcher_update_offer: () => (window as { __shardxMockLauncherOffer?: unknown }).__shardxMockLauncherOffer ?? null,

@@ -8,7 +8,7 @@ const offer = (installable: boolean) => ({
   current: "2.0.3",
   version: "2.1.7",
   installable,
-  release_url: "https://github.com/ProxyShard/ShardBrowser/releases/tag/v2.1.7",
+  release_url: "https://github.com/AK-103U/ShardBrowser-mihomo/releases/tag/v2.1.7",
 });
 
 async function withOffer(page: Page, installable: boolean) {
