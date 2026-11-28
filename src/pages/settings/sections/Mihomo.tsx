@@ -70,11 +70,11 @@ export function MihomoSection({ s, setS }: SettingsProps) {
   const nowHelp = !st || running === 0
     ? t("settings.mihomoNotRunning")
     : st.ports.length === 0 ? t("settings.mihomoStandby")
-    : `${t("settings.mihomoRunningCount", { count: running })} · ${[...new Set(st.ports.map(({ port }) => `SOCKS5 127.0.0.1:${port}`))].join(", ")}`;
+    : t("settings.mihomoRunningPorts", { count: running, ports: [...new Set(st.ports.map(({ port }) => `SOCKS5 127.0.0.1:${port}`))].join(", ") });
   const changeRun = async (stop: boolean) => {
     setRestarting(true);
     try { if (stop) await mihomoStop(); else await mihomoStart(nodeId || null); }
-    catch (e) { toast.fail({ title: t("settings.mihomoRunFailed"), detail: e }); }
+    catch (e) { toast.fail({ title: stop ? t("settings.mihomoStopFailed") : t("settings.mihomoStartFailed"), detail: e }); }
     finally { setRestarting(false); await useMihomo.getState().load(); }
   };
 

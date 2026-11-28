@@ -228,8 +228,8 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
           {isNodeKind(draft.kind) ? (
             <>
               <NodeFields kind={draft.kind} params={draft.params ?? {}} disabled={fromSub} onChange={(params) => {
-                const start = draft.kind === "mieru" && params["port-range"]?.match(/^(\d+)-\d+$/)?.[1];
-                patch(start && +start > 0 && +start <= 65535 ? { params, port: +start } : { params });
+                const start = draft.kind === "mieru" ? Number(params["port-range"]?.match(/^(\d+)-\d+$/)?.[1]) : NaN;
+                patch(start >= 1 && start <= 65535 ? { params, port: start } : { params });
               }} />
               <div className="flex flex-col gap-2">
                 <Switch label={t("editNode.udp")} checked={draft.udp !== false} onChange={(udp) => patch({ udp })} />
