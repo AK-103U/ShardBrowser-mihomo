@@ -21,7 +21,8 @@ const ROOTS = "bg|text|border|ring|shadow|rounded|fill|stroke|outline|divide|fro
 const CANDIDATE = new RegExp(`^(?:[^\\s:]+:)*!?-?(?:${ROOTS})-[\\w.\\-/[\\]()#%]+!?$`);
 
 // Strings that match the pattern but are not class names.
-const NOT_CLASSES = new Set([]);
+// Words that look like a class but are data: a Shadowsocks plugin name.
+const NOT_CLASSES = new Set(["shadow-tls"]);
 
 // Plain CSS classes (the kit's type roles such as `text-ui`, app-level
 // helpers) are not Tailwind utilities, so the design system cannot compile

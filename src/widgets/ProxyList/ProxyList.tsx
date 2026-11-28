@@ -5,7 +5,7 @@ import { buyProxies } from "../../features/manage-proxies";
 import { AddIcon, FilterIcon, NavProxiesIcon, SearchIcon } from "../../shared/icons";
 import { ListStateCenter, LoadError, LoadingRows } from "../../shared/ui/ListStates";
 import { useLang, useT } from "../../shared/i18n";
-import { PROXY_COLUMNS, countActiveProxyFilters, useFilteredProxies, useProfileCountByProxy, useProxy, useProxyColumns, useProxyColumnsApi, useProxyLayout } from "../../entities/proxy";
+import { PROXY_COLUMNS, countActiveProxyFilters, proxiesById, useFilteredProxies, useProfileCountByProxy, useProxy, useProxyColumns, useProxyColumnsApi, useProxyLayout, useSubscriptions } from "../../entities/proxy";
 import { ProxyListRow } from "./ProxyListRow";
 import { useProxyListKeys } from "./useProxyListKeys";
 import { focusProxyRow } from "../../shared/lib/focusRow";
@@ -69,10 +69,11 @@ export function ProxyList({ loading }: { loading: boolean }) {
   // (owner, 2026-09-30), over every proxy, the search left out.
   const proxies = useProxy((s) => s.proxies);
   const snapshots = useProxy((s) => s.snapshots);
+  const byId = useMemo(() => proxiesById(proxies), [proxies]);
   // `lang`: Test result's words are measured in the app's language.
   const lang = useLang((s) => s.lang);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `lang` changes the words `proxyFits` reads
-  const { fits, short } = useMemo(() => proxyFits({ snapshotOf: (id) => snapshots[id], countOf: (id) => counts[id] ?? 0 }), [snapshots, counts, lang]);
+  const { fits, short } = useMemo(() => proxyFits({ snapshotOf: (id) => snapshots[id], countOf: (id) => counts[id] ?? 0, byId }), [snapshots, counts, lang, byId]);
   useAutoWidths({
     defs: PROXY_COLUMNS,
     shown: layout.shown,
@@ -192,6 +193,7 @@ export function ProxyList({ loading }: { loading: boolean }) {
                 inPeek={p.id === peekId}
                 tabbable={activeIndex >= 0 ? i === activeIndex : i === 0}
                 onMenu={ctx.open}
+                byId={byId}
               />
             );
           })}
@@ -241,7 +243,7 @@ export function ProxyList({ loading }: { loading: boolean }) {
                       </Button>
                     </Tooltip>
                   ),
-                } : { action: { label: t("proxyTable.emptyAction"), icon: <AddIcon />, onClick: () => useProxy.getState().setBulkOpen(true) } })}
+                } : { action: { label: t("proxyTable.emptyAction"), icon: <AddIcon />, onClick: () => useSubscriptions.getState().openImporter("paste") } })}
               />
             )}
           </ListStateCenter>

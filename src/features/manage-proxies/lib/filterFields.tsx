@@ -1,26 +1,30 @@
 import { useMemo } from "react";
-import { countActiveProxyFilters, filterProxies, proxyStatus, useProfileCountByProxy, useProxy, type ProxyFilters } from "../../../entities/proxy";
+import { countActiveProxyFilters, filterProxies, proxyStatus, useProfileCountByProxy, useProxy, useSubscriptions, type ProxyFilters } from "../../../entities/proxy";
 import { fmtCountry } from "../../../shared/lib/format";
 import { CountryFlag } from "../../../shared/ui/CountryFlag";
 import { useT } from "../../../shared/i18n";
 import type { FilterChip, FilterField } from "../../../shared/ui/filters";
 
 const STATES = ["working", "failed", "untested"] as const;
-const KINDS = ["socks5", "http", "https"] as const;
+const KINDS = ["socks5", "http", "https", "chain"] as const;
 const KIND_LABEL = { socks5: "SOCKS5", http: "HTTP", https: "HTTPS" } as const;
+/** A chain's word is translated, as ProtocolPill's is. */
+const kindWord = (t: (k: string) => string, k: (typeof KINDS)[number]) => (k === "chain" ? t("proxyChain.kind") : KIND_LABEL[k]);
 
 /** The field and value words, called literally so the i18n check sees every key. */
 function words(t: (k: string) => string) {
   return {
     state: { working: t("proxyFilters.statusWorking"), failed: t("proxyFilters.statusFailed"), untested: t("proxyFilters.statusUntested") },
     used: { used: t("proxyFilters.used"), unused: t("proxyFilters.unused") },
-    field: { status: t("profileFilterBar.statusTitle"), used: t("proxyFilters.usedTitle"), kind: t("proxyFilters.kindTitle"), country: t("proxyFilters.countryTitle") },
+    field: { status: t("profileFilterBar.statusTitle"), used: t("proxyFilters.usedTitle"), kind: t("proxyFilters.kindTitle"), country: t("proxyFilters.countryTitle"), source: t("proxyFilters.sourceTitle"), subscription: t("proxyFilters.subscriptionTitle") },
+    manual: t("proxyFilters.sourceManual"),
+    any: t("multiSelect.anyLabel"),
   };
 }
 
 /// The Proxies Filters menu (O8, IFACE-13): status, used by, type, country,
-/// each value counted with its own field set aside and the search as it is.
-/// Built only while the menu is open.
+/// source (added by hand, or a subscription), each value counted with its own
+/// field set aside and the search as it is. Built only while the menu is open.
 export function useProxyFilterFields(enabled: boolean): FilterField[] {
   const t = useT();
   const proxies = useProxy((s) => s.proxies);
@@ -28,6 +32,7 @@ export function useProxyFilterFields(enabled: boolean): FilterField[] {
   const search = useProxy((s) => s.search);
   const filters = useProxy((s) => s.filters);
   const setFilters = useProxy((s) => s.setFilters);
+  const subs = useSubscriptions((s) => s.subs);
   const used = useProfileCountByProxy();
   return useMemo(() => {
     if (!enabled) return [];
@@ -46,6 +51,7 @@ export function useProxyFilterFields(enabled: boolean): FilterField[] {
     const usedBy = count("used", "any", (id) => (used[id] > 0 ? "used" : "unused"));
     const kind = count("kind", "", (id) => byId.get(id)?.kind ?? "");
     const country = count("country", "", ccOf);
+    const source = count("subscription", "", (id) => byId.get(id)?.subscription || "manual");
     const countries = [...new Set(proxies.map((p) => ccOf(p.id)).filter(Boolean))].sort();
     const fields: FilterField[] = [
       {
@@ -61,7 +67,17 @@ export function useProxyFilterFields(enabled: boolean): FilterField[] {
       {
         id: "kind", label: w.field.kind, current: filters.kind || null,
         set: (v) => setFilters({ kind: (v ?? "") as ProxyFilters["kind"] }),
-        values: KINDS.map((v) => ({ value: v, label: KIND_LABEL[v], count: kind.get(v) ?? 0 })),
+        values: KINDS.map((v) => ({ value: v, label: kindWord(t, v), count: kind.get(v) ?? 0 })),
+      },
+      // Source: any, the proxies added by hand, then one per subscription.
+      {
+        id: "source", label: w.field.source, current: filters.subscription || null,
+        set: (v) => setFilters({ subscription: v ?? "" }),
+        values: [
+          { value: "", label: w.any, count: proxies.length },
+          { value: "manual", label: w.manual, count: source.get("manual") ?? 0 },
+          ...subs.map((s) => ({ value: s.id, label: s.name, count: source.get(s.id) ?? 0 })),
+        ],
       },
       ...(countries.length > 0 ? [{
         id: "country", label: w.field.country, current: filters.country || null,
@@ -71,7 +87,7 @@ export function useProxyFilterFields(enabled: boolean): FilterField[] {
       }] : []),
     ];
     return fields;
-  }, [enabled, t, proxies, snapshots, search, filters, setFilters, used]);
+  }, [enabled, t, proxies, snapshots, search, filters, setFilters, used, subs]);
 }
 
 /// The applied Proxies filters as chips: "Status: Failed".
@@ -79,6 +95,7 @@ export function useProxyFilterChips(): FilterChip[] {
   const t = useT();
   const filters = useProxy((s) => s.filters);
   const setFilters = useProxy((s) => s.setFilters);
+  const subs = useSubscriptions((s) => s.subs);
   return useMemo(() => {
     const w = words(t);
     const chip = (id: string, field: string, value: string, onRemove: () => void): FilterChip =>
@@ -86,10 +103,16 @@ export function useProxyFilterChips(): FilterChip[] {
     const out: FilterChip[] = [];
     if (filters.status !== "any") out.push(chip("status", w.field.status, w.state[filters.status], () => setFilters({ status: "any" })));
     if (filters.used !== "any") out.push(chip("used", w.field.used, w.used[filters.used], () => setFilters({ used: "any" })));
-    if (filters.kind) out.push(chip("kind", w.field.kind, KIND_LABEL[filters.kind], () => setFilters({ kind: "" })));
+    if (filters.kind) out.push(chip("kind", w.field.kind, kindWord(t, filters.kind), () => setFilters({ kind: "" })));
     if (filters.country) out.push(chip("country", w.field.country, fmtCountry(filters.country), () => setFilters({ country: "" })));
+    if (filters.subscription === "manual") out.push(chip("subscription", w.field.source, w.manual, () => setFilters({ subscription: "" })));
+    else if (filters.subscription) {
+      // A subscription that was deleted under the filter reads by its id, and the chip still clears.
+      const name = subs.find((s) => s.id === filters.subscription)?.name ?? filters.subscription;
+      out.push(chip("subscription", w.field.subscription, name, () => setFilters({ subscription: "" })));
+    }
     return out;
-  }, [t, filters, setFilters]);
+  }, [t, filters, setFilters, subs]);
 }
 
 export { countActiveProxyFilters };

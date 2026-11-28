@@ -49,8 +49,9 @@ export type AlertModalProps = {
   initialFocusRef?: React.RefObject<HTMLElement | null>
 } & (
   /** The confirm names its action: no default words (WRITE-02). */
-  | { onConfirm: () => void; confirmLabel: string; confirmVariant?: ButtonVariant }
-  | { onConfirm?: undefined; confirmLabel?: undefined; confirmVariant?: undefined }
+  /** `confirmDisabled`: the confirm shows but waits (an acknowledgement still unchecked). */
+  | { onConfirm: () => void; confirmLabel: string; confirmVariant?: ButtonVariant; confirmDisabled?: boolean }
+  | { onConfirm?: undefined; confirmLabel?: undefined; confirmVariant?: undefined; confirmDisabled?: undefined }
 )
 
 // Static class maps (no dynamic class names, so Tailwind sees them). The
@@ -73,7 +74,7 @@ const statusIcon: Record<AlertModalStatus, React.ReactNode> = {
 
 /** A question in the one shell: `alertdialog`, first focus on Cancel (PC-003). */
 export default function AlertModal({
-  open, onClose, onOpenChange, status = 'feature', icon, title, description, onConfirm, confirmLabel, confirmVariant,
+  open, onClose, onOpenChange, status = 'feature', icon, title, description, onConfirm, confirmLabel, confirmVariant, confirmDisabled,
   isLoading = false, cancelLabel, onCancel, hideCancel = false, showDontShowAgain = false, dontShowAgain = false,
   onDontShowAgainChange, dontShowAgainLabel, className, initialFocusRef,
 }: AlertModalProps) {
@@ -112,7 +113,7 @@ export default function AlertModal({
             </Button>
           )}
           {onConfirm && (
-            <Button size="xsmall" variant={confirmVariant ?? (status === 'error' ? 'error' : 'primary')} isLoading={isLoading} onClick={onConfirm}>
+            <Button size="xsmall" variant={confirmVariant ?? (status === 'error' ? 'error' : 'primary')} isLoading={isLoading} disabled={confirmDisabled} onClick={onConfirm}>
               {confirmLabel}
             </Button>
           )}

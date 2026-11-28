@@ -9,7 +9,7 @@ import { PropertyButton, PropertyRow } from "../../../../shared/ui/peek";
 import { useT } from "../../../../shared/i18n";
 import { proxyMissing, useProfile } from "../../../../entities/profile";
 import { bindRefusal, teamRefusal, useInTeam, useRightsChange } from "../../../../entities/space";
-import { duplicateLabels, proxyAddressHint, proxyBulkParse, proxyLabel, type ProxyEntry } from "../../../../entities/proxy";
+import { chainOf, duplicateLabels, exitOf, isChain, kindShort, proxiesById, proxyAddressHint, proxyBulkParse, proxyLabel, useSubscriptions, type ProxyEntry } from "../../../../entities/proxy";
 
 /** The choice that stands for the form's proxy still to be added. */
 const NEW = "new:";
@@ -50,8 +50,14 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
   const [open, setOpen] = useState(false);
   const [adding, setAdding] = useState(false);
   const anchor = useRef<HTMLButtonElement>(null);
+  const subs = useSubscriptions((s) => s.subs);
+  const subsStatus = useSubscriptions((s) => s.status);
+  // The hints name a node's subscription: its names are read when the picker opens.
+  useEffect(() => { if (open && subsStatus === "idle") void useSubscriptions.getState().load(); }, [open, subsStatus]);
   const pending = useParsedLine(newLine);
   const proxy = value ? proxies.find((p) => p.id === value) : undefined;
+  // A chain's flag is its exit's country, as in the list.
+  const flagCc = useMemo(() => (proxy ? (isChain(proxy) ? exitOf(proxy, proxiesById(proxies))?.country : proxy.country) : undefined), [proxy, proxies]);
   // In a team a proxy off this member's list is one they may not see: it comes with the profile.
   const team = useInTeam();
   useRightsChange();
@@ -66,6 +72,21 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
     const usedBy = new Map<string, number>();
     for (const p of profiles) if (p.proxy_id) usedBy.set(p.proxy_id, (usedBy.get(p.proxy_id) ?? 0) + 1);
     const shared = duplicateLabels(proxies);
+    const byId = proxiesById(proxies);
+    const subNames = new Map<string, string>(subs.map((x) => [x.id, x.name] as const));
+    // A chain's hint: its hop count and exit, or that a hop is gone.
+    const chainHint = (p: ProxyEntry): string => {
+      const links = chainOf(p, byId);
+      const exit = exitOf(p, byId);
+      if (!exit || links.some((l) => l.missing)) return t("chainHint.hopDeleted");
+      const n = links.length;
+      return t("chainHint.hops", { n, name: proxyLabel(exit) });
+    };
+    // A node's hint: its subscription, if it has one.
+    const routeOf = (p: ProxyEntry): string | null => {
+      const sub = p.subscription ? subNames.get(p.subscription) : undefined;
+      return sub ? t("settings.proxySubscription", { name: sub }) : null;
+    };
     return [
       ...(newLine ? [{ value: NEW, label: pending?.name || newLine.split(":")[0], hint: t("profileForm.newProxy") }] : []),
       { value: "", label: t("peek.noProxy") },
@@ -75,21 +96,29 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
         const isShared = shared.has(label);
         const used = n === 1 ? t("peek.proxyUsedByOne") : n > 1 ? t("peek.proxyUsedBy", { n }) : null;
         const refused = team && p.id !== value ? bindRefusal(p.id) : null;
-        if (refused) return { value: p.id, label, hint: refused, disabled: true, icon: <ProxyFlag cc={p.country} height={14} />, keywords: [p.host, p.country, p.kind].filter(Boolean) };
+        const chain = isChain(p);
+        // A chain's hops are words the search finds, so a hop's name finds the chains through it.
+        const hops = chain ? [t("proxyChain.kind"), ...chainOf(p, byId).flatMap((l) => (l.proxy ? [proxyLabel(l.proxy)] : []))] : [];
+        const keywords = [p.host, p.country, p.kind, subNames.get(p.subscription ?? "") ?? "", kindShort(p.kind), ...hops].filter(Boolean);
+        const cc = chain ? exitOf(p, byId)?.country : p.country;
+        if (refused) return { value: p.id, label, hint: refused, disabled: true, icon: <ProxyFlag cc={cc} height={14} />, keywords };
+        const route = chain ? chainHint(p) : routeOf(p);
         return {
           value: p.id,
           label,
           // Taken by other profiles says so (O9b: two profiles behind one IP);
-          // a free one shows its address. A name another proxy has too shows
+          // a free one shows its route, or its address. A name another proxy has too shows
           // the address and country first, to tell them apart (owner item 11),
-          // and still says so when it is taken.
-          hint: isShared ? [proxyAddressHint(p, true), used].filter(Boolean).join(", ") : used ?? `${p.host}:${p.port}`,
-          icon: <ProxyFlag cc={p.country} height={14} />,
-          keywords: [p.host, p.country, p.kind].filter(Boolean),
+          // and still says so when it is taken. A chain's route is its hops and exit.
+          hint: !chain && isShared
+            ? [proxyAddressHint(p, true), used].filter(Boolean).join(", ")
+            : route ? [route, used].filter(Boolean).join(", ") : used ?? `${p.host}:${p.port}`,
+          icon: <ProxyFlag cc={cc} height={14} />,
+          keywords,
         };
       }),
     ];
-  }, [open, proxies, profiles, value, newLine, pending, t, team]);
+  }, [open, proxies, profiles, value, newLine, pending, t, team, subs]);
   const close = () => { setOpen(false); anchor.current?.focus(); };
   return (
     <PropertyRow id="proxy" label={t("peek.proxy")}>
@@ -112,7 +141,7 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
               <span data-proxy-hidden className="truncate">{t("profileRow.proxyHidden")}</span>
             ) : proxy ? (
               <>
-                {proxy.country && <CountryFlag cc={proxy.country} height={14} />}
+                {flagCc && <CountryFlag cc={flagCc} height={14} />}
                 <span className="min-w-0 truncate">{proxy.name || `${proxy.host}:${proxy.port}`}</span>
                 <ProtocolPill kind={proxy.kind} />
               </>

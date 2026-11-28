@@ -30,6 +30,7 @@ const KEEP = new Set([
   "WebGPU", "WebRTC", "TLS", "CDP", "API", "JSON", "Cookie", "User-Agent",
   "macOS", "MacOS", "Windows", "Windows 10", "Windows 11", "Linux", "Android",
   "iOS", "IOS", "X", "Y", "ISP", "Do Not Track", "Esc", "Enter", "Ctrl", "Space", "Home", "End", "Delete", "Shift",
+  "WebSocket", "HTTP/2", "gRPC",
   "Authorization: Bearer …", "Content-Type: application/json",
   "BlockedByClient / AccessDenied / …", ", UDP ✓", ", UDP ✗",
 ]);
@@ -96,7 +97,7 @@ for (const file of files) {
   }
   // A command's id ("palette.run", E2's registry) names a command, not a key.
   // The tour's steps (src/features/tour/steps) hold their keys as plain strings.
-  for (const m of src.matchAll(/(?<!\bid:\s*)"((?:palette|blockPicker|helperKinds|labelColors|folderIcons|views|shortcuts|errors|launcherWarning|tour)\.[A-Za-z0-9_.]+)"/g)) called.add(m[1]);
+  for (const m of src.matchAll(/(?<!\bid:\s*)"((?:palette|blockPicker|helperKinds|editNode|chainDialog|labelColors|folderIcons|views|shortcuts|errors|launcherWarning|tour)\.[A-Za-z0-9_.]+)"/g)) called.add(m[1]);
 }
 
 const en = JSON.parse(readFileSync(join(LOCALES, "en.json"), "utf8"));

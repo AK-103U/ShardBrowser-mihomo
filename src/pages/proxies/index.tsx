@@ -2,15 +2,16 @@ import { useEffect } from "react";
 import { PageBody, PageHeader } from "../../widgets/PageHeader";
 import { useStoreChanged } from "../../shared/hooks/useStoreChanged";
 import { useHeldLoading } from "../../shared/hooks/useHeldLoading";
-import { countActiveProxyFilters, useFilteredProxies, useProxy } from "../../entities/proxy";
+import { countActiveProxyFilters, useFilteredProxies, useProxy, useSubscriptions } from "../../entities/proxy";
 import { storeBus } from "../../shared/lib/storeBus";
 import { useDialogLife } from "../../shared/lib/useDialogLife";
 import { useNav } from "../../shared/model/navigation";
 import { useProfile } from "../../entities/profile";
 import { usePsAccount } from "../../entities/proxyshard";
 import { useOnboarding } from "../../features/onboarding";
-import { ProxyBulkImporter, ProxyFilterChips } from "../../features/manage-proxies";
+import { ChainDialog, ProxyBulkImporter, ProxyFilterChips, SubscriptionDialog } from "../../features/manage-proxies";
 import { ProxyList } from "../../widgets/ProxyList";
+import { ProxySubscriptions } from "../../widgets/ProxySubscriptions";
 import { ProxyToolbar } from "../../widgets/ProxyList/ProxyToolbar";
 import { ProxyPeek } from "../../widgets/ProxyPeek";
 import { ProxyBulkBar } from "../../widgets/ProxyBulkBar";
@@ -40,11 +41,14 @@ export function ProxiesPage() {
   const loading = useHeldLoading(status === "idle" || status === "loading");
 
   useEffect(() => { init(); }, [init]);
+  // The subscriptions' list: loaded with the page, and again whenever its proxies reload.
+  useEffect(() => { void useSubscriptions.getState().load(); }, []);
   // The ProxyShard account, for the page's ProxyShard parts.
   const psInit = usePsAccount((s) => s.init);
   useEffect(() => { psInit(); }, [psInit]);
   // Pick up proxies/profiles added via the automation API or MCP live.
-  useStoreChanged(reload);
+  const reloadAll = () => { void reload(); void useSubscriptions.getState().load(); };
+  useStoreChanged(reloadAll);
 
   return (
     <>
@@ -57,6 +61,7 @@ export function ProxiesPage() {
       />
       <PageBody scroll={false} className="relative">
         <ProxyFilterChips />
+        <ProxySubscriptions />
         {/* Peek always pushes the list: it never lies over it. */}
         <div className="relative flex min-h-0 flex-1 gap-panel">
           {/* The list's own column: its bar and the toasts stay off Peek (F2). */}
@@ -75,6 +80,8 @@ export function ProxiesPage() {
           onClose={async (added) => {
             setBulkOpen(false);
             reload();
+            // A subscription may have been added from the importer's second tab.
+            void useSubscriptions.getState().load();
             // This store has just reloaded: only the Profiles side reads them again.
             storeBus.emit("proxies", "proxies");
             // Opened by step 1 of the setup checklist: back to it once the
@@ -90,6 +97,8 @@ export function ProxiesPage() {
           }}
         />
       )}
+      <SubscriptionDialog />
+      <ChainDialog />
     </>
   );
 }

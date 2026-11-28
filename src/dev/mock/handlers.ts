@@ -14,6 +14,9 @@ import { alreadyInLibrary, extProfileClosed, extUpdateHandlers, importSame } fro
 import { teamNew, teamSave } from "./teamProjects";
 import { openSessions, resendUnsent, sessionEnded } from "./teamSessions";
 import { intoTeamTrash, teamTrashHandlers } from "./teamTrash";
+import { guessCountry, mihomoHandlers, parseClashYaml, parseShareLine, testViaMihomo } from "./mihomo";
+import { chainProblem, isChain, proxiesById, viaMihomo } from "../../entities/proxy/lib/kinds";
+import { clampHops } from "../../entities/proxy/lib/chains";
 import { launchCheck, lockHandlers, refuseLocked, saveStub, stubOf } from "./locks";
 import { LOCK_REFUSALS } from "../../shared/api/lockRefusals";
 import { AUTOMATION_REFUSALS } from "../../shared/api/automationRefusals";
@@ -158,12 +161,21 @@ function testSnapshot(entry: ProxyEntry, previous?: ProxyTestSnapshot): ProxyTes
 
 /** `host:port`, `host:port:user:pass`, `user:pass@host:port`, `socks5://user:pass@host:port`. */
 function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
+  // A Clash/Mihomo config's `proxies:` list, as a whole.
+  const yaml = parseClashYaml(text);
+  if (yaml) return yaml;
   const out: ProxyEntry[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
     if (!line || line.startsWith("#")) continue;
+    // A share link (vless://, hysteria2://, …): a Mihomo node. Its "#" is the name.
+    const shared = parseShareLine(line);
+    if (shared) { out.push(shared); continue; }
+    // A trailing "# words" names the proxy (or sets country=).
+    const hash = line.indexOf("#");
+    const comment = hash >= 0 ? line.slice(hash + 1).trim() : "";
     let k = kind;
-    let rest = line;
+    let rest = hash >= 0 ? line.slice(0, hash).trim() : line;
     const scheme = /^(socks5|https?):\/\//i.exec(rest);
     if (scheme) { k = scheme[1].toLowerCase() as ProxyEntry["kind"]; rest = rest.slice(scheme[0].length); }
     let host = "", port = 0, username = "", password = "";
@@ -177,7 +189,9 @@ function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
     }
     if (!host || !Number.isFinite(port)) continue;
     // An id from the parse, as the backend's (proxy.rs `parse_one`): the save keeps it.
-    out.push({ id: `px-${newId().slice(0, 6)}`, name: `${host}:${port}`, kind: k, host, port, username, password, country: "", notes: "" });
+    const country = /country=(\w\w)/i.exec(comment)?.[1]?.toUpperCase() ?? guessCountry(comment);
+    const named = comment.replace(/\w+=\S+/g, "").trim();
+    out.push({ id: `px-${newId().slice(0, 6)}`, name: named || `${host}:${port}`, kind: k, host, port, username, password, country, notes: "" });
   }
   return out;
 }
@@ -189,7 +203,8 @@ function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
 function addProxies(entries: ProxyEntry[], ctx: Ctx): number {
   let n = 0;
   for (const e of entries) {
-    const same = ctx.state.proxies.some((p) => p.kind === e.kind && p.host === e.host && p.port === e.port && p.username === e.username && p.password === e.password);
+    // A node's credentials are its settings (uuid, password): they count too.
+    const same = ctx.state.proxies.some((p) => p.kind === e.kind && p.host === e.host && p.port === e.port && p.username === e.username && p.password === e.password && JSON.stringify(p.params ?? {}) === JSON.stringify(e.params ?? {}));
     if (same) continue;
     handlers.proxy_save({ entry: { ...e, id: e.id && !ctx.state.proxies.some((p) => p.id === e.id) ? e.id : "" } }, ctx);
     n++;
@@ -922,6 +937,21 @@ export const handlers: Record<string, Handler> = {
   proxy_list: (_a, { state }) => state.proxies,
   proxy_save: ({ entry }, ctx) => {
     const e = { ...(entry as ProxyEntry) };
+    // As the backend will: a chain is checked against its hops and the limit.
+    if (isChain(e)) {
+      const byId = proxiesById(ctx.state.proxies);
+      const hops = e.hops ?? [];
+      const max = clampHops(ctx.state.settings.chain_max_hops);
+      const before = ctx.state.proxies.find((p) => p.id === e.id)?.hops ?? [];
+      switch (chainProblem(hops, byId, max, before)) {
+        case "tooFew": throw "a chain needs at least 2 hops";
+        case "tooMany": throw `this chain has more hops than the limit (${max})`;
+        case "duplicate": throw `${hops.find((h, i) => hops.indexOf(h) !== i)} is in this chain twice`;
+        case "missing": throw `hop ${hops.find((h) => !byId.has(h))} no longer exists`;
+        case "nested": throw "a chain can't be a hop of another chain";
+      }
+      Object.assign(e, { host: "", port: 0, username: "", password: "" });
+    }
     if (!e.id) { e.id = `px-${newId().slice(0, 6)}`; ctx.state.proxies.push(e); }
     else { const i = ctx.state.proxies.findIndex((p) => p.id === e.id); if (i >= 0) ctx.state.proxies[i] = e; else ctx.state.proxies.push(e); }
     // As the backend: "store-changed" is for API writes only.
@@ -939,6 +969,8 @@ export const handlers: Record<string, Handler> = {
     return null;
   },
   proxy_full_test: async ({ entry }, ctx) => {
+    // A node or a chain: tested through Mihomo, hop by hop.
+    if (viaMihomo(entry as ProxyEntry)) return testViaMihomo(entry as ProxyEntry, ctx);
     // `window.__shardxMockTestMs = ms` sets how long a test takes (tests of many results).
     const testMs = (window as { __shardxMockTestMs?: number }).__shardxMockTestMs;
     await sleep(testMs ?? 600 + Math.random() * 900);
@@ -1157,6 +1189,7 @@ export const handlers: Record<string, Handler> = {
 
   // ---- A profile's own password (locks.ts) ------------------------------------
   ...lockHandlers,
+  ...mihomoHandlers,
 
   // ---- ProxyShard account -----------------------------------------------------
   ps_get_key: (_a, { state }) => state.psKey,

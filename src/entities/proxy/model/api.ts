@@ -1,5 +1,5 @@
 import { invoke } from "../../../shared/api/invoke";
-import type { ProxyEntry, ProxyTestSnapshot } from "./types";
+import type { MihomoStatus, ProxyEntry, ProxySubscription, ProxyTestSnapshot, SubscriptionPreview } from "./types";
 
 export const proxyList = () => invoke<ProxyEntry[]>("proxy_list");
 export const proxySave = (entry: ProxyEntry) => invoke<ProxyEntry>("proxy_save", { entry });
@@ -34,3 +34,26 @@ export type ChangeIpResult = {
   changed: boolean;
 };
 export const proxyChangeIp = (id: string) => invoke<ChangeIpResult>("proxy_change_ip", { id });
+
+// ---- Mihomo nodes and subscriptions -------------------------------------------
+
+export const proxySubList = () => invoke<ProxySubscription[]>("proxy_sub_list");
+/** Reads `url` (through `via`, a proxy id, or directly) without adding anything. */
+export const proxySubPreview = (url: string, via: string | null) => invoke<SubscriptionPreview>("proxy_sub_preview", { url, via });
+/** Adds the subscription and the chosen entries of its preview; returns it as saved. */
+export const proxySubAdd = (sub: ProxySubscription, entries: ProxyEntry[]) => invoke<ProxySubscription>("proxy_sub_add", { sub, entries });
+export const proxySubSave = (sub: ProxySubscription) => invoke<ProxySubscription>("proxy_sub_save", { sub });
+/** Reads it again now: `added`, `changed` and `removed` count its nodes. */
+export const proxySubUpdate = (id: string) => invoke<{ added: number; changed: number; removed: number }>("proxy_sub_update", { id });
+/** Deletes it and its nodes. */
+export const proxySubDelete = (id: string) => invoke<void>("proxy_sub_delete", { id });
+
+export const mihomoStatus = () => invoke<MihomoStatus>("mihomo_status");
+/** Starts the download; `mihomoStatus().downloading` follows it. */
+export const mihomoDownload = () => invoke<void>("mihomo_download");
+export const mihomoRemove = () => invoke<void>("mihomo_remove");
+export const mihomoRestart = () => invoke<void>("mihomo_restart");
+/** The Mihomo config the launcher would write for `entry` and its chain, secrets shown or masked. */
+export const mihomoConfigPreview = (entry: ProxyEntry, reveal: boolean) => invoke<string>("mihomo_config_preview", { entry, reveal });
+/** The last lines Mihomo wrote. */
+export const mihomoLog = () => invoke<string[]>("mihomo_log");
