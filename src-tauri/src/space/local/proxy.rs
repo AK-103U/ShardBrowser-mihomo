@@ -1366,7 +1366,7 @@ fn with_history<T>(f: impl FnOnce(&mut HistoryStore) -> Result<(T, bool)>) -> Re
 
 
 /// Persist a test result; same-IP entries collapse, capped at 50 per proxy.
-fn record_test(proxy_id: &str, mut snap: TestSnapshot) -> Result<TestSnapshot> {
+pub(in crate::space) fn record_test(proxy_id: &str, mut snap: TestSnapshot) -> Result<TestSnapshot> {
     if proxy_id.is_empty() {
         if snap.first_seen.is_empty() {
             snap.first_seen = snap.last_seen.clone();
@@ -1448,10 +1448,14 @@ pub(in crate::space) async fn full_test(entry: &ProxyEntry) -> Result<TestSnapsh
 /// other: the reach test, the relay test and the address the world sees are
 /// three separate questions to the same proxy.
 pub(in crate::space) async fn measure(entry: &ProxyEntry) -> TestSnapshot {
+    measure_via(entry, false).await
+}
+
+pub(in crate::space) async fn measure_via(entry: &ProxyEntry, local_listener: bool) -> TestSnapshot {
     let now = unix_now();
 
     let udp_fut = async {
-        if matches!(entry.kind, ProxyKind::Socks5) {
+        if !local_listener && matches!(entry.kind, ProxyKind::Socks5) {
             Some(probe_udp(entry).await)
         } else {
             None
@@ -1464,8 +1468,20 @@ pub(in crate::space) async fn measure(entry: &ProxyEntry) -> TestSnapshot {
         let res = geo_check(entry, None).await;
         (res, started.elapsed().as_millis())
     };
+    let tcp_fut = async {
+        if !local_listener { return probe(entry).await; }
+        // Mihomo 在上游连接建立前即可确认 CONNECT。通过 TLS/HTTP 的响应才证明出口可用。
+        let (host, port) = probe_target();
+        let mut url = url::Url::parse("https://example.com/")?;
+        url.set_host(Some(&host))?;
+        url.set_port(Some(port)).map_err(|_| anyhow::anyhow!("无效的测试端口"))?;
+        let client = reqwest::Client::builder().no_proxy().proxy(reqwest_proxy(entry)?)
+            .timeout(STEP_TIMEOUT).redirect(reqwest::redirect::Policy::none()).build()?;
+        let start = std::time::Instant::now(); client.head(url).send().await?;
+        Ok(start.elapsed().as_millis())
+    };
     let (tcp_res, udp_res, (geo_res, geo_ms)) =
-        tokio::join!(probe(entry), udp_fut, geo_fut);
+        tokio::join!(tcp_fut, udp_fut, geo_fut);
 
     // An answer from a geo service IS the proxy working: the request went out
     // through it and came back. So its address is kept whenever it arrived,

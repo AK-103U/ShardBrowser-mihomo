@@ -52,6 +52,8 @@ export const mihomoStatus = () => invoke<MihomoStatus>("mihomo_status");
 /** Starts the download; `mihomoStatus().downloading` follows it. */
 export const mihomoDownload = () => invoke<void>("mihomo_download");
 export const mihomoRemove = () => invoke<void>("mihomo_remove");
+export const mihomoStart = (id: string | null = null) => invoke<void>("mihomo_start", { id });
+export const mihomoStop = () => invoke<void>("mihomo_stop");
 export const mihomoRestart = () => invoke<void>("mihomo_restart");
 /** The Mihomo config the launcher would write for `entry` and its chain, secrets shown or masked. */
 export const mihomoConfigPreview = (entry: ProxyEntry, reveal: boolean) => invoke<string>("mihomo_config_preview", { entry, reveal });

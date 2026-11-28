@@ -7,6 +7,7 @@ mod fingerprints;
 mod gpu_caps;
 mod launch;
 mod mcp_setup;
+mod mihomo;
 mod migrate;
 mod process;
 mod psapi;
@@ -1656,10 +1657,13 @@ async fn process_kill(profile_id: String) -> Result<bool, String> {
 // ---- Proxies ----
 
 #[tauri::command]
-async fn proxy_list() -> Result<Vec<space::proxy::ProxyEntry>, String> {
+async fn proxy_list() -> Result<Vec<serde_json::Value>, String> {
     space::ready().await;
     // Newest-first display order; internal paths still read raw on-disk order.
-    let mut list = space::proxy::list().map_err(|e| e.to_string())?;
+    let t=space::Ticket::now();
+    let mut list:Vec<_>=space::proxy::list().map_err(|e| e.to_string())?.into_iter().map(|p|serde_json::json!(p)).collect();
+    if t.team().is_none(){list.extend(mihomo::subs::catalog().map_err(|e|e.to_string())?.nodes.into_iter().map(|n|serde_json::json!(n)));}
+    t.still().map_err(|e|e.to_string())?;
     list.reverse();
     Ok(list)
 }
@@ -1714,8 +1718,20 @@ async fn proxy_geo(entry: space::proxy::ProxyEntry, provider: Option<String>) ->
 }
 
 #[tauri::command]
-async fn proxy_full_test(entry: space::proxy::ProxyEntry) -> Result<space::proxy::TestSnapshot, String> {
-    space::proxy::full_test(&entry).await.map_err(|e| e.to_string())
+async fn proxy_full_test(entry: serde_json::Value, epoch: Option<u64>) -> Result<space::proxy::TestSnapshot, String> {
+    let t = ticket(epoch)?;
+    match entry.get("kind").and_then(serde_json::Value::as_str) {
+        Some("socks5" | "http" | "https") => {
+            let p = serde_json::from_value(entry).map_err(|_| "代理参数无效")?;
+            space::proxy::full_test(&p).await.map_err(|e| e.to_string())
+        }
+        Some("vless" | "vmess" | "ss" | "trojan" | "tuic" | "hysteria2") => {
+            if t.team().is_some() { return Err("Mihomo 节点测试目前仅在个人空间可用".into()); }
+            mihomo::test_node(&t, entry).await
+        }
+        Some("chain") => Err("尚不支持链式代理测试".into()),
+        _ => Err("不支持的代理协议".into()),
+    }
 }
 
 #[tauri::command]
@@ -2962,6 +2978,18 @@ pub fn run() {
             cookies_import,
             mcp_download,
             runtime::runtime_status,
+            mihomo::mihomo_status,
+            mihomo::mihomo_start,
+            mihomo::mihomo_stop,
+            mihomo::mihomo_restart,
+            mihomo::mihomo_log,
+            mihomo::subs::proxy_sub_add,
+            mihomo::subs::proxy_sub_list,
+            mihomo::subs::proxy_sub_preview,
+            mihomo::subs::proxy_sub_delete,
+            mihomo::subs::proxy_sub_save,
+            mihomo::mihomo_download,
+            mihomo::mihomo_remove,
             runtime::runtime_install,
             runtime::launcher_update_check,
             launcher_update::launcher_update_offer,
@@ -3110,6 +3138,9 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {
+            if matches!(&event, tauri::RunEvent::Exit) {
+                let _ = tauri::async_runtime::block_on(mihomo::shutdown());
+            }
             // A click on the Dock icon brings back a window closed to the tray (#148).
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {

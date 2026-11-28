@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { Badge, Button, Modal, ProgressBar } from "@proxyshard/shardx-ui-kit";
-import { DEFAULT_MAX_HOPS, HIGHEST_MAX_HOPS, MIN_MAX_HOPS, mihomoLog, mihomoRemove, mihomoRestart, proxyLabel, proxyList, useMihomo, type ProxyEntry } from "../../../entities/proxy";
+import { DEFAULT_MAX_HOPS, HIGHEST_MAX_HOPS, MIN_MAX_HOPS, isNodeKind, mihomoLog, mihomoRemove, mihomoRestart, mihomoStart, mihomoStop, proxyLabel, proxyList, useMihomo, type ProxyEntry } from "../../../entities/proxy";
 import type { Settings } from "../../../entities/settings";
 import { toast } from "../../../shared/model/toast";
 import { useT } from "../../../shared/i18n";
@@ -22,6 +22,9 @@ export function MihomoSection({ s, setS }: SettingsProps) {
   const [logOpen, setLogOpen] = useState(false);
   const [log, setLog] = useState<string[]>([]);
   const [restarting, setRestarting] = useState(false);
+  const [selected, setSelected] = useState("");
+  const nodes = proxies.filter((p) => isNodeKind(p.kind));
+  const nodeId = nodes.find((p) => p.id === selected)?.id ?? "";
 
   useEffect(() => { void proxyList().then(setProxies, () => setProxies([])); }, []);
 
@@ -62,14 +65,16 @@ export function MihomoSection({ s, setS }: SettingsProps) {
   const mode: ProcessMode = s.mihomo_process_mode ?? "shared";
   const level: LogLevel = s.mihomo_log_level ?? "warning";
   const running = st?.processes ?? 0;
-  const serving = st?.ports.length ?? 0;
   const nowHelp = !st || running === 0
     ? t("settings.mihomoNotRunning")
-    : t("settings.mihomoNowLine", {
-      running: running === 1 ? t("settings.mihomoRunningOne") : t("settings.mihomoRunningMany", { n: running }),
-      serving: serving === 1 ? t("settings.mihomoServingOne") : t("settings.mihomoServingMany", { n: serving }),
-      mb: st.memory_mb,
-    });
+    : st.ports.length === 0 ? t("settings.mihomoStandby")
+    : `${t("settings.mihomoRunningOne")} · ${st.ports.map(({ port }) => `SOCKS5 127.0.0.1:${port}`).join(", ")}`;
+  const changeRun = async (stop: boolean) => {
+    setRestarting(true);
+    try { if (stop) await mihomoStop(); else await mihomoStart(nodeId || null); }
+    catch (e) { toast.fail({ title: t("settings.mihomoRunFailed"), detail: e }); }
+    finally { setRestarting(false); await useMihomo.getState().load(); }
+  };
 
   // A deleted proxy still shows as chosen, so the help can say why nothing is checked.
   const via = s.sub_via ?? "";
@@ -144,6 +149,18 @@ export function MihomoSection({ s, setS }: SettingsProps) {
           help={nowHelp}
           control={() => (
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {st?.installed && st.ports.length === 0 && nodes.length > 0 && (
+                <div className="w-[240px]">
+                  <SelectField aria-label={t("settings.mihomoNode")} value={nodeId} onChange={setSelected}
+                    isSearchable options={[{ value: "", label: t("settings.mihomoNoExit") },
+                      ...nodes.map((p) => ({ value: p.id, label: proxyLabel(p) }))]} />
+                </div>
+              )}
+              {running > 0 && st?.ports.length === 0 && nodeId && (
+                <Button variant="primary" mode="filled" size="xsmall" disabled={restarting} onClick={() => void changeRun(false)}>{t("settings.mihomoEnableExit")}</Button>
+              )}
+              <Button variant="primary" mode="filled" size="xsmall" disabled={restarting || !st?.installed}
+                onClick={() => void changeRun(running > 0)}>{running ? t("settings.mihomoStop") : t("settings.mihomoStart")}</Button>
               <Button variant="neutral" mode="stroke" size="xsmall" onClick={openLog}>{t("settings.mihomoViewLog")}</Button>
               <Button
                 variant="neutral"

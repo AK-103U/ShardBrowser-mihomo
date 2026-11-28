@@ -786,6 +786,18 @@ pub mod proxy {
         }
     }
 
+    pub(crate) async fn measure_node(id: &str, port: u16, t: &Ticket) -> Result<TestSnapshot> {
+        t.here("Mihomo 节点测试目前仅在个人空间可用")?;
+        let entry = ProxyEntry {
+            id: id.into(), kind: ProxyKind::Socks5, host: "127.0.0.1".into(), port,
+            name: String::new(), username: String::new(), password: String::new(),
+            country: String::new(), notes: String::new(),
+        };
+        let snap = local::measure_via(&entry, true).await;
+        t.still()?;
+        local::record_test(id, snap)
+    }
+
     pub fn history(id: &str) -> Result<Vec<TestSnapshot>> {
         match team_now() {
             Some(team) => Ok(cache::tests(&team, id)),

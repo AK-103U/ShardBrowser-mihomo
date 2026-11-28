@@ -86,6 +86,7 @@ jsonwebtoken = "9"
 # key is fixed because ShardX runs with --use-mock-keychain (patch 0041).
 # MCP bootstrap: download the server tarball from GitHub + extract.
 flate2 = "1"
+tempfile = "3"
 tar = "0.4"
 rusqlite = { version = "0.32", features = ["bundled"] }
 aes = "0.8"
@@ -118,6 +119,7 @@ wasmtime = { version = "48.0.1", optional = true }
 # Without "system-proxy": it turns on hyper-util's system proxy for every reqwest client
 # here too (macOS/Windows proxy settings read on each Client::new, ~0.5 s each).
 tauri-plugin-updater = { version = "2", default-features = false, features = ["rustls-tls", "zip"] }
+serde_yaml_ng = "0.10.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
