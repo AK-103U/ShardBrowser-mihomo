@@ -1,4 +1,8 @@
 #![allow(dead_code)]
+#[path = "../src/mihomo/extra.rs"]
+mod extra;
+#[path = "../src/mihomo/links.rs"]
+mod links;
 #[path = "../src/mihomo/feed.rs"]
 mod feed;
 #[path = "../src/mihomo/nodes.rs"]
@@ -18,6 +22,61 @@ use tokio::{
     net::TcpListener,
 };
 const UUID: &str = "c59aa710-a95b-4c8d-a48f-221fd20b7a88";
+#[test]
+fn pasted_hy2_shapes_survive_disk_and_masking() {
+    let one="{name: '节点 A', type: hysteria2, server: relay.test, port: 23001, ports: 23001-24000, up: 1000, down: 1000, password: 'fixture: #only', sni: tls.test, skip-cert-verify: true}";
+    let two=format!("   - {one}\n   - {}",one.replace("relay.test","192.0.2.10"));
+    let three=format!("{two}\n   - {}",one.replace("relay.test","'2001:db8::1'"));
+    for (text,count) in [(one,1),(three.as_str(),3),(two.as_str(),2)] {
+        let rows=nodes::paste(text).unwrap().unwrap();
+        assert_eq!(rows.len(),count);
+        let dir=tempfile::tempdir().unwrap();let path=dir.path().join("nodes.json");
+        let mut c=nodes::Catalog::default();
+        for row in rows {c.nodes.push(nodes::Node::from_value(&row).unwrap());} c.store(&path).unwrap();
+        for n in nodes::Catalog::load(&path).unwrap().nodes {let v=n.outbound().unwrap();
+            assert_eq!(n.name,"节点 A");assert_eq!(v["port"],23001);assert_eq!(v["ports"],"23001-24000");
+            assert_eq!(v["up"],"1000");assert_eq!(v["down"],"1000"); assert_eq!(v["skip-cert-verify"],true);assert_eq!(v["sni"],"tls.test");
+            assert_eq!(v["password"],"fixture: #only");assert!(!route::preview(&route::Route::single(&n).unwrap(),false).unwrap().contains("fixture:"));
+        }
+    }
+}
+
+#[test]
+fn subscriptions_do_not_hide_unsupported_entries() {
+    let (nodes,skipped)=nodes::subscription(b"proxies:\n - {type: anytls, server: tls.test, port: 443, password: example, idle-session-timeout: 11, alpn: [h2], skip-cert-verify: false}\n - {type: unknown, password: do-not-show}\n").unwrap();
+    let v=nodes[0].outbound().unwrap();assert_eq!(v["idle-session-timeout"],11);assert_eq!(v["skip-cert-verify"],false);assert_eq!(v["alpn"][0],"h2");assert_eq!(skipped.len(),1);assert!(skipped[0].contains("2"));assert!(!skipped[0].contains("do-not-show"));
+    assert!(nodes::subscription(b"proxies:\n - {type: anytls, server: tls.test, port: 443, password: example, interface-name: forbidden}").is_err());
+}
+
+#[test]
+fn range_only_and_version_specific_defaults() {
+    use serde_json::json;
+    let mieru = json!({"type":"mieru","server":"relay.test","port-range":"4400-4410","transport":"TCP","username":"sample","password":"fixture"});
+    let node = nodes::Node::from_value(&mieru).unwrap();
+    assert_eq!(node.port, 4400);
+    let outbound = node.outbound().unwrap();
+    assert!(outbound.get("port").is_none());
+    assert_eq!(outbound["port-range"], "4400-4410");
+
+    let mut snell = json!({"type":"snell","server":"relay.test","port":443,"version":1,"psk":"fixture"});
+    assert_eq!(nodes::Node::from_value(&snell).unwrap().udp, Some(false));
+    snell["udp"] = json!(true);
+    assert!(nodes::Node::from_value(&snell).is_err());
+}
+
+#[test]
+#[ignore = "仅使用显式指定的固定版本隔离内核进行离线配置校验"]
+fn share_protocol_configs_pass_fixed_kernel() {
+    use base64::{engine::general_purpose::STANDARD,Engine};
+    use serde_json::json;
+    let exe=std::fs::canonicalize(std::env::var("MIHOMO_TEST_EXE").unwrap()).unwrap();
+    let vm=STANDARD.encode(json!({"v":"2","ps":"test","net":"tcp","add":"127.0.0.1","port":443,"id":UUID}).to_string());
+    let ss=STANDARD.encode("aes-128-gcm:fixture");
+    for l in ["hy2://fixture@127.0.0.1:23001/?mport=23001-24000&up=1000&down=1000".into(),"anytls://fixture@127.0.0.1:443/?idle-session-timeout=11".into(),format!("vless://{UUID}@127.0.0.1:443"),format!("vmess://{vm}"),"trojan://fixture@127.0.0.1:443".into(),format!("ss://{ss}@127.0.0.1:8388"),format!("tuic://{UUID}:fixture@127.0.0.1:443?alpn=h3")] {
+        let n=nodes::Node::from_value(&links::parse(&l).unwrap()).unwrap();let r=route::Route::single(&n).unwrap();let d=tempfile::tempdir().unwrap();let file=d.path().join("config.yaml");std::fs::write(&file,route::preview(&r,true).unwrap()).unwrap();
+        let result=std::process::Command::new(&exe).arg("-t").arg("-d").arg(d.path()).arg("-f").arg(file).output().unwrap();assert!(result.status.success(),"{}: {}",n.kind,String::from_utf8_lossy(&result.stdout));
+    }
+}
 fn yaml(port: u16) -> String {
     format!("external-controller: 0.0.0.0:9090\nproxies:\n  - {{ name: Local, type: vless, server: 127.0.0.1, port: {port}, uuid: {UUID} }}\n  - {{ name: Second, type: trojan, server: localhost, port: 443, password: synthetic }}\n")
 }
@@ -76,8 +135,8 @@ async fn actual_forward_and_stop() {
     let dir = tempfile::tempdir().unwrap();
     let local = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = local.local_addr().unwrap();
-    let node = nodes::parse(yaml(addr.port()).as_bytes())
-        .unwrap()
+    let node = nodes::subscription(yaml(addr.port()).as_bytes())
+        .unwrap().0
         .remove(0);
     let route = route::Route::single(&node).unwrap();
     let mut run = Some(

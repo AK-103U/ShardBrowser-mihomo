@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Badge, Button, Combobox, Input, Popover } from "@proxyshard/shardx-ui-kit";
+import { Badge, Button, Combobox, Textarea, Popover } from "@proxyshard/shardx-ui-kit";
 import { AddIcon, AlertIcon } from "../../../../shared/icons";
 import { CountryFlag } from "../../../../shared/ui/CountryFlag";
 import { ProxyFlag } from "../../../../shared/ui/ProxyFlag";
@@ -18,20 +18,23 @@ const NEW = "new:";
 /// uses (a read, never a write), as it is typed: null while there is
 /// nothing to read or it reads as no proxy.
 export function useParsedLine(line: string): ProxyEntry | null {
-  const [parsed, setParsed] = useState<{ line: string; entry: ProxyEntry | null } | null>(null);
+  return useParsedInput(line)?.entry ?? null;
+}
+
+function useParsedInput(line: string) {
+  const [parsed, setParsed] = useState<{ line: string; entry: ProxyEntry | null; count: number } | null>(null);
   useEffect(() => {
-    const text = line.trim();
-    if (!text) return;
+    if (!line.trim()) return;
     let alive = true;
     // Each try is a round trip to the backend: not on every key.
     const timer = setTimeout(() => {
-      proxyBulkParse(text, "socks5")
-        .then((rows) => { if (alive) setParsed({ line, entry: rows[0] ?? null }); })
-        .catch(() => { if (alive) setParsed({ line, entry: null }); });
+      proxyBulkParse(line, "socks5")
+        .then((rows) => { if (alive) setParsed({ line, entry: rows.length === 1 ? rows[0] : null, count: rows.length }); })
+        .catch(() => { if (alive) setParsed({ line, entry: null, count: 0 }); });
     }, 180);
     return () => { alive = false; clearTimeout(timer); };
   }, [line]);
-  return line.trim() && parsed?.line === line ? parsed.entry : null;
+  return line.trim() && parsed?.line === line ? parsed : null;
 }
 
 /// A profile's proxy as a property row, its picker in place: "No proxy",
@@ -88,7 +91,7 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
       return sub ? t("settings.proxySubscription", { name: sub }) : null;
     };
     return [
-      ...(newLine ? [{ value: NEW, label: pending?.name || newLine.split(":")[0], hint: t("profileForm.newProxy") }] : []),
+      ...(newLine ? [{ value: NEW, label: pending?.name || t("profileForm.newProxy"), hint: t("profileForm.newProxy") }] : []),
       { value: "", label: t("peek.noProxy") },
       ...proxies.map((p) => {
         const n = p.id === value ? 0 : usedBy.get(p.id) ?? 0;
@@ -128,7 +131,7 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
             {newLine ? (
               <>
                 {pending?.country && <CountryFlag cc={pending.country} height={14} />}
-                <span className="min-w-0 truncate">{pending ? pending.name || `${pending.host}:${pending.port}` : newLine.split(":")[0]}</span>
+                <span className="min-w-0 truncate">{pending ? pending.name || `${pending.host}:${pending.port}` : t("profileForm.newProxy")}</span>
                 {pending && <ProtocolPill kind={pending.kind} />}
                 <Badge size="small" color="primary" className="shrink-0">{t("profileForm.newProxy")}</Badge>
               </>
@@ -203,23 +206,25 @@ export function ProxyRow({ value, onChange, newLine = "", onNewLine }: {
 function NewLinePanel({ initial, onCancel, onAdd }: { initial: string; onCancel: () => void; onAdd: (line: string) => void }) {
   const t = useT();
   const [line, setLine] = useState(initial);
-  const parsed = useParsedLine(line);
-  const add = () => { if (parsed) onAdd(line.trim()); };
+  const preview = useParsedInput(line);
+  const parsed = preview?.entry;
+  const add = () => { if (parsed) onAdd(line); };
   return (
     <div className="flex flex-col gap-2 p-2">
       {/* 4 px in from the popover's 12 px corner: the embedded field's 8 px stays concentric. */}
       <div className="-mx-[4px] -mt-[4px]">
-        <Input
+        <Textarea
           autoFocus
-          inputSize="xsmall"
-          embedded
+          rows={3}
+          spellCheck={false}
           className="mono"
           aria-label={t("profileForm.proxyLineLabel")}
           value={line}
           onChange={(e) => setLine(e.target.value)}
           onKeyDown={(e) => {
-            // Never the dialog's Save: Enter here adds the line.
-            if (e.key === "Enter") { e.preventDefault(); add(); }
+            if (e.key !== "Enter" || e.nativeEvent.isComposing) return;
+            e.stopPropagation();
+            if (e.ctrlKey || e.metaKey) { e.preventDefault(); add(); }
           }}
           placeholder={t("proxySelect.linePlaceholder")}
         />
@@ -233,7 +238,7 @@ function NewLinePanel({ initial, onCancel, onAdd }: { initial: string; onCancel:
             {parsed.username && `, ${parsed.username}`}
           </span>
         ) : (
-          <span className="text-text-soft-400">{line.trim() ? t("proxySelect.parseFailed") : t("proxySelect.pasteHint")}</span>
+          <span className="text-text-soft-400">{preview && preview.count > 1 ? t("proxySelect.onlyOne") : line.trim() ? t("proxySelect.parseFailed") : t("proxySelect.pasteHint")}</span>
         )}
       </div>
       <div className="flex justify-end gap-2 [&>button]:rounded-chip-sm">

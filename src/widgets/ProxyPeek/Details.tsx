@@ -8,6 +8,7 @@ import { toast } from "../../shared/model/toast";
 import { useT } from "../../shared/i18n";
 import { chainOf, exitOf, isChain, isNodeKind, kindName, proxiesById, useMihomo, useProxy, useSubscriptions, viaMihomo, type ProxyEntry } from "../../entities/proxy";
 import { useInTeam } from "../../entities/space";
+import { isYamlNodeKind, privateNodeParam } from "../../entities/proxy";
 import { PS_SIGNATURES, psActive, psSignatureSet } from "../../entities/proxyshard";
 
 type T = ReturnType<typeof useT>;
@@ -185,6 +186,8 @@ function NodeRows({ proxy: p }: { proxy: ProxyEntry }) {
   const uuid = <Secret id="uuid" label={t("proxyPeek.uuid")} value={v.uuid ?? ""} showLabel={t("proxyPeek.showUuid")} />;
   const password = <Secret id="password" label={t("proxyEditor.passwordLabel")} value={v.password ?? ""} showLabel={t("proxyPeek.showPassword")} />;
   const transport = <TextRow id="transport" label={t("proxyPeek.transport")} value={transportOf(p, t)} />;
+  const opt = (key: string, label: string) => v[key] ? <TextRow id={key} label={t(label)} value={v[key]} mono selectable /> : null;
+  const cert = <TextRow id="skip_cert" label={t("editNode.skipCert")} value={t(v.skip_cert === "true" ? "editNode.skipCertSkip" : "editNode.skipCertVerify")} />;
   switch (p.kind) {
     case "vless":
       return <>{uuid}{transport}{sni}{v.flow ? <TextRow id="flow" label={t("proxyPeek.flow")} value={v.flow} mono selectable /> : null}</>;
@@ -205,8 +208,11 @@ function NodeRows({ proxy: p }: { proxy: ProxyEntry }) {
           {password}
           {sni}
           <TextRow id="obfs" label={t("proxyPeek.obfs")} value={v.obfs || none} empty={!v.obfs} mono selectable={!!v.obfs} />
+          {opt("ports", "editNode.ports")}{opt("up", "editNode.up")}{opt("down", "editNode.down")}{cert}
         </>
       );
+    case "anytls":
+      return <>{password}{sni}{opt("alpn", "editNode.alpn")}{cert}{opt("idle_session_check_interval", "editNode.idleCheck")}{opt("idle_session_timeout", "editNode.idleTimeout")}{opt("min_idle_session", "editNode.minIdle")}</>;
     case "tuic":
       return (
         <>
@@ -216,6 +222,10 @@ function NodeRows({ proxy: p }: { proxy: ProxyEntry }) {
         </>
       );
     default:
+      if (isYamlNodeKind(p.kind)) return <>{Object.entries(v).map(([k, value]) => privateNodeParam(k)
+        ? <Secret key={k} id={k} label={k} value={value} showLabel={t("editNode.showField", { field: k })} />
+        : <TextRow key={k} id={k} label={k} value={value} mono selectable />
+      )}</>;
       return null;
   }
 }

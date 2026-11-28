@@ -2,7 +2,9 @@
 export type ClassicProxyKind = "socks5" | "http" | "https";
 /** A Mihomo node's protocol, as Mihomo names its `type`. The launcher runs
  *  Mihomo and hands the engine a local SOCKS5 port in its place. */
-export type NodeKind = "vless" | "vmess" | "trojan" | "ss" | "hysteria2" | "tuic";
+export type ShareNodeKind = "vless" | "vmess" | "trojan" | "ss" | "hysteria2" | "tuic" | "anytls";
+export type YamlNodeKind = "ssr" | "snell" | "hysteria" | "wireguard" | "ssh" | "mieru";
+export type NodeKind = ShareNodeKind | YamlNodeKind;
 /** A chain: other proxies in a set order, the first nearest this computer.
  *  It is bound to profiles like any proxy and runs through Mihomo. */
 export type ProxyKind = ClassicProxyKind | NodeKind | "chain";
@@ -69,6 +71,8 @@ export type ProxySubscription = {
 
 /** What reading a subscription found, before anything is added. */
 export type SubscriptionPreview = {
+  /** 跳过的节点序号与原因，不包含原始配置。 */
+  skipped?: string[];
   /** The provider's name for it, from the response; "" when none. */
   name: string;
   used_bytes: number | null;

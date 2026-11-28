@@ -3,7 +3,7 @@ import { IconButton, Input } from "@proxyshard/shardx-ui-kit";
 import { EyeIcon, EyeOffIcon } from "../../../shared/icons";
 import { SelectField } from "../../../shared/ui/SelectField";
 import { useT } from "../../../shared/i18n";
-import type { NodeKind } from "../../../entities/proxy";
+import { isYamlNodeKind, privateNodeParam, type NodeKind, type ShareNodeKind } from "../../../entities/proxy";
 
 type Params = Record<string, string>;
 /** An option label: a translation key (`i18n`), or a protocol's own word that is never translated. */
@@ -15,6 +15,7 @@ type Opt = { value: string; label: string; i18n?: true };
 type Spec = {
   key: string;
   label: string;
+  literal?: boolean;
   required?: boolean;
   secret?: boolean;
   mono?: boolean;
@@ -25,15 +26,19 @@ type Spec = {
 
 const none: Opt = { value: "", label: "editNode.none", i18n: true };
 const NET: Opt[] = [
-  { value: "tcp", label: "TCP" }, { value: "ws", label: "WebSocket" }, { value: "grpc", label: "gRPC" }, { value: "h2", label: "HTTP/2" },
+  { value: "tcp", label: "TCP" }, { value: "ws", label: "WebSocket" }, { value: "grpc", label: "gRPC" },
 ];
 const FP: Opt[] = ["chrome", "firefox", "safari", "edge", "ios", "random"].map((v) => ({ value: v, label: v }));
 const TLS: Opt = { value: "tls", label: "editNode.tls", i18n: true };
 const PASSWORD = "proxyEditor.passwordLabel";
 const isWs = (p: Params) => p.network === "ws";
 const hasTls = (p: Params) => !!p.security && p.security !== "none";
+const CERT: Spec = { key: "skip_cert", label: "editNode.skipCert", options: [
+  { value: "false", label: "editNode.skipCertVerify", i18n: true },
+  { value: "true", label: "editNode.skipCertSkip", i18n: true },
+] };
 
-const SPECS: Record<NodeKind, Spec[]> = {
+const SPECS: Record<ShareNodeKind, Spec[]> = {
   vless: [
     { key: "uuid", label: "editNode.uuid", required: true, secret: true, mono: true },
     { key: "flow", label: "editNode.flow", options: [none, { value: "xtls-rprx-vision", label: "xtls-rprx-vision" }] },
@@ -61,15 +66,11 @@ const SPECS: Record<NodeKind, Spec[]> = {
     { key: "network", label: "editNode.network", options: NET.slice(0, 3) },
     { key: "sni", label: "editNode.sni", mono: true },
     { key: "fp", label: "editNode.fp", options: FP },
-    { key: "skip_cert", label: "editNode.skipCert", options: [
-      { value: "false", label: "editNode.skipCertVerify", i18n: true },
-      { value: "true", label: "editNode.skipCertSkip", i18n: true },
-    ] },
+    CERT,
   ],
   ss: [
     { key: "cipher", label: "editNode.cipher", options: ["2022-blake3-aes-128-gcm", "2022-blake3-aes-256-gcm", "aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"].map((v) => ({ value: v, label: v })) },
     { key: "password", label: PASSWORD, required: true, secret: true, mono: true },
-    { key: "plugin", label: "editNode.plugin", options: [none, ...["obfs", "v2ray-plugin", "shadow-tls"].map((v) => ({ value: v, label: v }))] },
   ],
   hysteria2: [
     { key: "password", label: PASSWORD, required: true, secret: true, mono: true },
@@ -78,10 +79,21 @@ const SPECS: Record<NodeKind, Spec[]> = {
     { key: "obfs_password", label: "editNode.obfsPassword", required: true, secret: true, mono: true, when: (p) => p.obfs === "salamander" },
     { key: "up", label: "editNode.up", mono: true },
     { key: "down", label: "editNode.down", mono: true },
+    { key: "ports", label: "editNode.ports", mono: true },
+    CERT,
+  ],
+  anytls: [
+    { key: "password", label: PASSWORD, required: true, secret: true, mono: true },
+    { key: "sni", label: "editNode.sni", mono: true },
+    { key: "alpn", label: "editNode.alpn", mono: true },
+    CERT,
+    { key: "idle_session_check_interval", label: "editNode.idleCheck", mono: true },
+    { key: "idle_session_timeout", label: "editNode.idleTimeout", mono: true },
+    { key: "min_idle_session", label: "editNode.minIdle", mono: true },
   ],
   tuic: [
     { key: "uuid", label: "editNode.uuid", required: true, secret: true, mono: true },
-    { key: "password", label: PASSWORD, secret: true, mono: true },
+    { key: "password", label: PASSWORD, required: true, secret: true, mono: true },
     { key: "congestion", label: "editNode.congestion", options: ["bbr", "cubic", "new_reno"].map((v) => ({ value: v, label: v })) },
     { key: "alpn", label: "editNode.alpn", mono: true },
     { key: "sni", label: "editNode.sni", mono: true },
@@ -91,6 +103,7 @@ const SPECS: Record<NodeKind, Spec[]> = {
 /// The first required setting of `kind` that is shown and empty, as its
 /// translation key; null when all are filled. The dialog's Save waits for it.
 export function missingNodeField(kind: NodeKind, params: Params): string | null {
+  if (isYamlNodeKind(kind)) return null;
   for (const s of SPECS[kind]) {
     if (s.required && (!s.when || s.when(params)) && !(params[s.key] ?? "").trim()) return s.label;
   }
@@ -106,7 +119,9 @@ export function NodeFields({ kind, params, onChange, disabled = false }: {
   disabled?: boolean;
 }) {
   const t = useT();
-  const shown = SPECS[kind].filter((s) => !s.when || s.when(params));
+  const shown: Spec[] = isYamlNodeKind(kind)
+    ? Object.keys(params).map((key) => ({ key, label: key, literal: true, secret: privateNodeParam(key), mono: true }))
+    : SPECS[kind].filter((s) => !s.when || s.when(params));
   return (
     <div className="flex flex-col gap-4">
       <div className="grid grid-cols-2 gap-stack-md">
@@ -115,14 +130,14 @@ export function NodeFields({ kind, params, onChange, disabled = false }: {
           <div key={`${kind}.${s.key}`} className={s.full ? "col-span-2" : undefined}>
             <ParamField
               spec={s}
-              value={params[s.key] ?? ""}
+              value={params[s.key] ?? (s.key === "skip_cert" ? "false" : "")}
               disabled={disabled}
               onChange={(v) => onChange({ ...params, [s.key]: v })}
             />
           </div>
         ))}
       </div>
-      {kind === "trojan" && params.skip_cert === "true" && (
+      {params.skip_cert === "true" && (
         <p className="m-0 -mt-2 text-secondary text-error-text">{t("editNode.skipCertWarn")}</p>
       )}
     </div>
@@ -132,7 +147,8 @@ export function NodeFields({ kind, params, onChange, disabled = false }: {
 function ParamField({ spec, value, onChange, disabled }: { spec: Spec; value: string; onChange: (v: string) => void; disabled: boolean }) {
   const t = useT();
   const [shownSecret, setShownSecret] = useState(false);
-  const label = `${t(spec.label)}${spec.required ? " *" : ""}`;
+  const field = spec.literal ? spec.label : t(spec.label);
+  const label = `${field}${spec.required ? " *" : ""}`;
   // A select: the options' words are translated only where they are keys.
   if (spec.options) {
     return (
@@ -145,7 +161,6 @@ function ParamField({ spec, value, onChange, disabled }: { spec: Spec; value: st
       />
     );
   }
-  const field = t(spec.label);
   return (
     <Input
       label={label}

@@ -548,7 +548,9 @@ export async function saveProfileForm(): Promise<boolean> {
   // 1. A proxy from a pasted line is added now, and the profile takes it.
   if (draft.newProxyLine) {
     try {
-      const [entry] = await proxyBulkParse(draft.newProxyLine, "socks5");
+      const rows = await proxyBulkParse(draft.newProxyLine, "socks5");
+      if (rows.length > 1) throw t("proxySelect.onlyOne");
+      const [entry] = rows;
       if (!entry) throw t("proxySelect.parseFailed");
       const proxy = await proxySave(entry);
       // The Proxies page keeps its own copy; the profile store reads its own.

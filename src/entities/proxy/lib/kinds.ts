@@ -1,7 +1,15 @@
-import type { ClassicProxyKind, NodeKind, ProxyEntry, ProxyKind } from "../model/types";
+import type { ClassicProxyKind, NodeKind, ProxyEntry, ProxyKind, ShareNodeKind, YamlNodeKind } from "../model/types";
 
 export const CLASSIC_KINDS: readonly ClassicProxyKind[] = ["socks5", "http", "https"];
-export const NODE_KINDS: readonly NodeKind[] = ["vless", "vmess", "trojan", "ss", "hysteria2", "tuic"];
+const SHARE_NAMES = { vless: "VLESS", vmess: "VMess", trojan: "Trojan", ss: "SS", hysteria2: "Hysteria2", tuic: "TUIC", anytls: "AnyTLS" } satisfies Record<ShareNodeKind, string>;
+const YAML_NAMES = { ssr: "SSR", snell: "Snell", hysteria: "Hysteria", wireguard: "WireGuard", ssh: "SSH", mieru: "Mieru" } satisfies Record<YamlNodeKind, string>;
+export const SHARE_KINDS = Object.keys(SHARE_NAMES) as ShareNodeKind[];
+export const NODE_KINDS: readonly NodeKind[] = [...SHARE_KINDS, ...(Object.keys(YAML_NAMES) as YamlNodeKind[])];
+export const isYamlNodeKind = (kind: string): kind is YamlNodeKind => Object.prototype.hasOwnProperty.call(YAML_NAMES, kind);
+
+// 未知字段按敏感处理，不能靠猜测密码或密钥的命名规则来脱敏。
+const PUBLIC_PARAMS = new Set(["version", "cipher", "protocol", "obfs", "mtu", "ip", "ipv6", "up", "down", "ports", "sni", "alpn", "network", "transport", "skip-cert-verify", "udp", "port-hopping"]);
+export const privateNodeParam = (key: string): boolean => !PUBLIC_PARAMS.has(key);
 
 /** A Mihomo node's protocol, not one the engine takes itself. */
 export const isNodeKind = (kind: ProxyKind): kind is NodeKind => (NODE_KINDS as readonly string[]).includes(kind);
@@ -14,8 +22,7 @@ export const isChain = (p: Pick<ProxyEntry, "kind">): boolean => p.kind === "cha
 /// is, so ProtocolPill says it through t().
 const SHORT: Record<ProxyKind, string> = {
   socks5: "SOCKS5", http: "HTTP", https: "HTTPS",
-  vless: "VLESS", vmess: "VMess", trojan: "Trojan", ss: "SS", hysteria2: "Hysteria2", tuic: "TUIC",
-  chain: "Chain",
+  ...SHARE_NAMES, ...YAML_NAMES, chain: "Chain",
 };
 export const kindShort = (kind: ProxyKind): string => SHORT[kind] ?? kind.toUpperCase();
 
@@ -84,7 +91,7 @@ export function defaultParams(kind: ProxyKind): Record<string, string> {
     case "vmess": return { uuid: "", alter_id: "0", cipher: "auto", network: "ws", path: "/", ws_host: "", security: "tls", sni: "" };
     case "trojan": return { password: "", network: "tcp", sni: "", fp: "chrome", skip_cert: "false" };
     case "ss": return { cipher: "2022-blake3-aes-128-gcm", password: "", plugin: "" };
-    case "hysteria2": return { password: "", sni: "", obfs: "", obfs_password: "", up: "50", down: "200" };
+    case "hysteria2": case "anytls": return {};
     case "tuic": return { uuid: "", password: "", congestion: "bbr", alpn: "h3", sni: "" };
     default: return {};
   }

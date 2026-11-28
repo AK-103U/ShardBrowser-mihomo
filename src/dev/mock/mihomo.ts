@@ -7,6 +7,7 @@ import { newId, sleep } from "./store";
 import type {
   ChainHop, MihomoStatus, ProxyEntry, ProxyKind, ProxySubscription, ProxyTestSnapshot, SubscriptionPreview,
 } from "../../entities/proxy/model/types";
+import { SHARE_KINDS } from "../../entities/proxy/lib/kinds";
 import { chainOf, defaultParams, isChain, isNodeKind, proxiesById, viaMihomo } from "../../entities/proxy/lib/kinds";
 
 export type MockMihomo = { installed: boolean; version: string | null; downloading: number | null };
@@ -209,10 +210,11 @@ function node(kind: ProxyKind, name: string, host: string, port: number, params:
 
 /** One share link (vless://, vmess://, trojan://, ss://, hysteria2:// or hy2://, tuic://), or null. */
 export function parseShareLine(line: string): ProxyEntry | null {
-  const m = /^(vless|vmess|trojan|ss|hysteria2|hy2|tuic):\/\/(.+)$/i.exec(line.trim());
+  const m = /^([\w+-]+):\/\/(.+)$/i.exec(line.trim());
   if (!m) return null;
   const scheme = m[1].toLowerCase();
-  const kind: ProxyKind = scheme === "hy2" ? "hysteria2" : (scheme as ProxyKind);
+  const kind = SHARE_KINDS.find((k) => k === (scheme === "hy2" ? "hysteria2" : scheme));
+  if (!kind) return null;
   let rest = m[2];
   let name = "";
   const hash = rest.indexOf("#");
@@ -226,7 +228,7 @@ export function parseShareLine(line: string): ProxyEntry | null {
       });
     }
     const q = rest.indexOf("?");
-    const query = new URLSearchParams(q >= 0 ? rest.slice(q + 1) : "");
+    const query = new URLSearchParams(q >= 0 ? rest.slice(q + 1).replace(/\+/g, "%2B") : "");
     if (q >= 0) rest = rest.slice(0, q);
     rest = rest.replace(/\/$/, "");
     let user = "";
@@ -239,10 +241,12 @@ export function parseShareLine(line: string): ProxyEntry | null {
       user = all.slice(0, a);
       hp = all.slice(a + 1);
     }
-    const colon = hp.lastIndexOf(":");
-    const host = hp.slice(0, colon).replace(/^\[|\]$/g, "");
-    const port = Number(hp.slice(colon + 1));
-    if (!host || !Number.isFinite(port) || port <= 0) return null;
+    const ep = /^(\[[\da-f:.]+\]|[^:/?#@\s]+)(?::([\d,-]+))?$/i.exec(hp);
+    if (!ep || !user || (!ep[2] && kind !== "hysteria2")) return null;
+    const host = ep[1].replace(/^\[|\]$/g, "");
+    const ports = ep[2] && /[,-]/.test(ep[2]) ? ep[2] : "";
+    const port = Number((ep[2] ?? "443").split(/[,-]/)[0]);
+    if (!port || port > 65535 || (ports && kind !== "hysteria2")) return null;
     const g = (k: string) => query.get(k) ?? "";
     switch (kind) {
       case "vless":
@@ -252,8 +256,28 @@ export function parseShareLine(line: string): ProxyEntry | null {
         });
       case "trojan":
         return node(kind, name, host, port, { password: user, network: g("type") || "tcp", sni: g("sni") || host, fp: g("fp") || "chrome", path: g("path"), skip_cert: g("allowInsecure") === "1" ? "true" : "false" });
-      case "hysteria2":
-        return node(kind, name, host, port, { password: user, sni: g("sni"), obfs: g("obfs"), obfs_password: g("obfs-password") });
+      case "hysteria2": case "anytls": {
+        const p: Record<string, string> = { password: kind === "anytls" && rest.slice(0, at).includes(":") ? decodeURIComponent(rest.slice(rest.indexOf(":") + 1, at)) : user };
+        if (ports) p.ports = ports;
+        const fields: Record<string, string> = kind === "hysteria2"
+          ? { ports: "ports", mport: "ports", up: "up", down: "down", obfs: "obfs", "obfs-password": "obfs_password" }
+          : { "idle-session-check-interval": "idle_session_check_interval", "idle-session-timeout": "idle_session_timeout", "min-idle-session": "min_idle_session" };
+        for (const [k, value] of query) {
+          if (["insecure", "skip-cert-verify", "allowInsecure"].includes(k)) {
+            if (p.skip_cert !== undefined || !/^(true|false|1|0)$/i.test(value)) return null;
+            p.skip_cert = String(/^(true|1)$/i.test(value)); continue;
+          }
+          const key = ["sni", "alpn", "fp"].includes(k) ? k : Object.prototype.hasOwnProperty.call(fields, k) ? fields[k] : null;
+          if (!key || p[key] !== undefined) return null;
+          if (kind === "anytls" && key.includes("session") && (!/^\d+$/.test(value) || +value > 4294967295)) return null;
+          p[key] = value;
+        }
+        if (!p.password || (p.ports && !p.ports.split(",").every((v) => {
+          const m = /^(\d+)(?:-(\d+))?$/.exec(v);
+          return m && +m[1] > 0 && +m[1] <= +(m[2] ?? m[1]) && +(m[2] ?? m[1]) <= 65535;
+        }))) return null;
+        return { ...node(kind, name, host, port, p), id: "" };
+      }
       case "tuic": {
         const [uuid, password = ""] = user.split(":");
         return node(kind, name, host, port, { uuid, password, sni: g("sni"), congestion: g("congestion_control") || "bbr", alpn: g("alpn") || "h3" });
@@ -271,59 +295,14 @@ export function parseShareLine(line: string): ProxyEntry | null {
   }
 }
 
-const TYPES: Record<string, ProxyKind> = { vless: "vless", vmess: "vmess", trojan: "trojan", ss: "ss", hysteria2: "hysteria2", hy2: "hysteria2", tuic: "tuic", socks5: "socks5", http: "http" };
-
-/** A Clash/Mihomo config's `proxies:` list (flow `- {…}` or block style), or null when the text has none. */
-export function parseClashYaml(text: string): ProxyEntry[] | null {
-  if (!/^\s*proxies\s*:/m.test(text)) return null;
-  const items: Record<string, string>[] = [];
-  const flow = /-\s*\{([^}]*)\}/g;
-  let m: RegExpExecArray | null;
-  while ((m = flow.exec(text))) {
-    const o: Record<string, string> = {};
-    for (const kv of m[1].split(/,(?![^[]*\])/)) {
-      const i = kv.indexOf(":");
-      if (i > 0) o[kv.slice(0, i).trim()] = kv.slice(i + 1).trim().replace(/^["']|["']$/g, "");
-    }
-    items.push(o);
-  }
-  if (items.length === 0) {
-    for (const block of text.split(/\n\s*-\s+(?=name\s*:)/).slice(1)) {
-      const o: Record<string, string> = {};
-      for (const l of block.split("\n")) {
-        const kv = /^\s*([\w-]+)\s*:\s*(.*)$/.exec(l);
-        if (kv && !(kv[1] in o)) o[kv[1]] = kv[2].trim().replace(/^["']|["']$/g, "");
-      }
-      items.push(o);
-    }
-  }
-  const out: ProxyEntry[] = [];
-  for (const o of items) {
-    const kind = TYPES[(o.type ?? "").toLowerCase()];
-    const port = Number(o.port);
-    if (!kind || !o.server || !Number.isFinite(port)) continue;
-    if (kind === "socks5" || kind === "http") {
-      out.push({ id: `px-${newId().slice(0, 6)}`, name: o.name || `${o.server}:${port}`, kind, host: o.server, port, username: o.username ?? "", password: o.password ?? "", country: guessCountry(o.name ?? ""), notes: "" });
-      continue;
-    }
-    out.push(node(kind, o.name ?? "", o.server, port, {
-      uuid: o.uuid ?? "", password: o.password ?? "", cipher: o.cipher ?? "", network: o.network ?? "", sni: o.servername ?? o.sni ?? "",
-      flow: o.flow ?? "", fp: o["client-fingerprint"] ?? "", obfs: o.obfs ?? "", obfs_password: o["obfs-password"] ?? "",
-      ...(o.tls === "true" ? { security: "tls" } : {}),
-    }));
-  }
-  return out;
-}
-
 // ---- config preview ----------------------------------------------------------------
 
 const yq = (s: string) => (/^[\w./-]+$/.test(s) ? s : JSON.stringify(s));
-const TYPE_OUT: Record<ProxyKind, string> = { socks5: "socks5", http: "http", https: "http", vless: "vless", vmess: "vmess", trojan: "trojan", ss: "ss", hysteria2: "hysteria2", tuic: "tuic", chain: "chain" };
 
 function yamlOf(p: ProxyEntry, reveal: boolean, name = `px-${p.id.replace(/^px-/, "")}`, dialer?: string): string[] {
   const hide = (v: string | undefined) => (reveal ? yq(v ?? "") : "\"••••••\"");
   const P = p.params ?? {};
-  const L = [`  - name: ${name}    # ${p.name}`, `    type: ${TYPE_OUT[p.kind]}`, `    server: ${yq(p.host)}`, `    port: ${p.port}`];
+  const L = [`  - name: ${name}    # ${p.name}`, `    type: ${p.kind === "https" ? "http" : p.kind}`, `    server: ${yq(p.host)}`, `    port: ${p.port}`];
   const tls = () => { if (P.security && P.security !== "none") L.push("    tls: true", `    servername: ${yq(P.sni ?? "")}`); };
   const net = () => {
     if (P.network && P.network !== "tcp") L.push(`    network: ${P.network}`);
@@ -356,14 +335,24 @@ function yamlOf(p: ProxyEntry, reveal: boolean, name = `px-${p.id.replace(/^px-/
       if (P.plugin) L.push(`    plugin: ${P.plugin}`);
       break;
     case "hysteria2":
-      L.push(`    password: ${hide(P.password)}`, `    sni: ${yq(P.sni ?? "")}`);
       if (P.obfs) L.push(`    obfs: ${P.obfs}`, `    obfs-password: ${hide(P.obfs_password)}`);
-      if (P.up) L.push(`    up: "${P.up} Mbps"`);
-      if (P.down) L.push(`    down: "${P.down} Mbps"`);
+      for (const key of ["ports", "up", "down"]) if (P[key]) L.push(`    ${key}: ${JSON.stringify(P[key])}`);
+      break;
+    case "anytls":
+      for (const k of ["idle_session_check_interval", "idle_session_timeout", "min_idle_session"]) {
+        if (P[k]) L.push(`    ${k.replace(/_/g, "-")}: ${P[k]}`);
+      }
       break;
     case "tuic":
       L.push(`    uuid: ${hide(P.uuid)}`, `    password: ${hide(P.password)}`, `    congestion-controller: ${P.congestion || "bbr"}`, `    alpn: [${P.alpn || "h3"}]`, `    sni: ${yq(P.sni ?? "")}`);
       break;
+  }
+  if (p.kind === "hysteria2" || p.kind === "anytls") {
+    L.push(`    password: ${hide(P.password)}`);
+    if (P.sni) L.push(`    sni: ${yq(P.sni)}`);
+    if (P.fp) L.push(`    client-fingerprint: ${yq(P.fp)}`);
+    if (P.alpn) L.push(`    alpn: ${JSON.stringify(P.alpn.split(","))}`);
+    if (P.skip_cert) L.push(`    skip-cert-verify: ${P.skip_cert === "true"}`);
   }
   if (isNodeKind(p.kind)) L.push(`    udp: ${p.udp !== false}`);
   if (dialer) L.push(`    dialer-proxy: ${dialer}`);

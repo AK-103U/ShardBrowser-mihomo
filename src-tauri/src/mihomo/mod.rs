@@ -1,6 +1,9 @@
 pub(crate) mod chains;
 mod component;
+mod extra;
 mod feed;
+mod links;
+pub(crate) mod manual;
 mod nodes;
 pub(crate) mod profiles;
 mod route;

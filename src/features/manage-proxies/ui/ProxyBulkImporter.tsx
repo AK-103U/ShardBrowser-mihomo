@@ -158,6 +158,10 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
   const selCount = rows.filter((r) => r.selected).length;
   // Rows that are nodes, sent through Mihomo, while it is not on this computer.
   const needMihomo = rows.filter((r) => isNodeKind(r.entry.kind)).length;
+  const bareAddress = text.split(/\r?\n/).some((line) => {
+    const raw = line.trim();
+    return !raw.startsWith("#") && !raw.includes("://") && /^(?:\S+@)?(?:\[[\da-f:]+\]|[\w.-]+):\d+(?:[:\s#]|$)/i.test(raw);
+  });
   const tabs = [
     { label: t("proxyImport.tabPaste"), value: "paste" },
     { label: t("proxyImport.tabSubscription"), value: "subscription" },
@@ -208,7 +212,7 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
           <SubscriptionImportBody s={sub} />
         ) : rows.length === 0 ? (
           <>
-            <Select
+            {bareAddress && <Select
               label={t("proxyBulkImporter.defaultTypeLabel")}
               size="xsmall"
               value={kind}
@@ -218,10 +222,11 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
                 { value: "http", label: "HTTP" },
                 { value: "https", label: "HTTPS" },
               ]}
-            />
+            />}
             <Textarea
               label={t("proxyBulkImporter.pasteLabel")}
               rows={12}
+              spellCheck={false}
               className="mono"
               value={text}
               onChange={(e) => setText(e.target.value)}

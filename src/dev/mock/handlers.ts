@@ -14,7 +14,9 @@ import { alreadyInLibrary, extProfileClosed, extUpdateHandlers, importSame } fro
 import { teamNew, teamSave } from "./teamProjects";
 import { openSessions, resendUnsent, sessionEnded } from "./teamSessions";
 import { intoTeamTrash, teamTrashHandlers } from "./teamTrash";
-import { guessCountry, mihomoHandlers, parseClashYaml, parseShareLine, testViaMihomo } from "./mihomo";
+import { guessCountry, mihomoHandlers, parseShareLine, testViaMihomo } from "./mihomo";
+import { parseClashYaml } from "./nodeYaml";
+import { sameProxy } from "../../entities/proxy/lib/identity";
 import { chainProblem, isChain, proxiesById, viaMihomo } from "../../entities/proxy/lib/kinds";
 import { clampHops } from "../../entities/proxy/lib/chains";
 import { launchCheck, lockHandlers, refuseLocked, saveStub, stubOf } from "./locks";
@@ -171,6 +173,7 @@ function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
     // A share link (vless://, hysteria2://, …): a Mihomo node. Its "#" is the name.
     const shared = parseShareLine(line);
     if (shared) { out.push(shared); continue; }
+    if (/^[\w+-]+:\/\//.test(line) && !/^(socks5|https?):\/\//i.test(line)) throw new Error("节点链接无效或此协议只支持 YAML");
     // A trailing "# words" names the proxy (or sets country=).
     const hash = line.indexOf("#");
     const comment = hash >= 0 ? line.slice(hash + 1).trim() : "";
@@ -187,7 +190,7 @@ function parseProxyLines(text: string, kind: ProxyEntry["kind"]): ProxyEntry[] {
       const parts = rest.split(":");
       host = parts[0]; port = Number(parts[1]); username = parts[2] ?? ""; password = parts[3] ?? "";
     }
-    if (!host || !Number.isFinite(port)) continue;
+    if (!host || /\s/.test(host) || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error("代理地址或端口无效");
     // An id from the parse, as the backend's (proxy.rs `parse_one`): the save keeps it.
     const country = /country=(\w\w)/i.exec(comment)?.[1]?.toUpperCase() ?? guessCountry(comment);
     const named = comment.replace(/\w+=\S+/g, "").trim();
@@ -204,7 +207,7 @@ function addProxies(entries: ProxyEntry[], ctx: Ctx): number {
   let n = 0;
   for (const e of entries) {
     // A node's credentials are its settings (uuid, password): they count too.
-    const same = ctx.state.proxies.some((p) => p.kind === e.kind && p.host === e.host && p.port === e.port && p.username === e.username && p.password === e.password && JSON.stringify(p.params ?? {}) === JSON.stringify(e.params ?? {}));
+    const same = ctx.state.proxies.some((p) => sameProxy(p, e));
     if (same) continue;
     handlers.proxy_save({ entry: { ...e, id: e.id && !ctx.state.proxies.some((p) => p.id === e.id) ? e.id : "" } }, ctx);
     n++;
@@ -952,7 +955,7 @@ export const handlers: Record<string, Handler> = {
       }
       Object.assign(e, { host: "", port: 0, username: "", password: "" });
     }
-    if (!e.id) { e.id = `px-${newId().slice(0, 6)}`; ctx.state.proxies.push(e); }
+    if (!e.id) { e.id = `${isChain(e) ? "mh-chain" : viaMihomo(e) ? "mh" : "px"}-${newId()}`; ctx.state.proxies.push(e); }
     else { const i = ctx.state.proxies.findIndex((p) => p.id === e.id); if (i >= 0) ctx.state.proxies[i] = e; else ctx.state.proxies.push(e); }
     // As the backend: "store-changed" is for API writes only.
     ctx.save();

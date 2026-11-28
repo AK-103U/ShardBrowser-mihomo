@@ -206,6 +206,14 @@ function SubscriptionPreviewStep({ s, preview }: { s: SubscriptionImportState; p
       <div className="flex flex-col gap-2 rounded-control bg-bg-weak-50 p-3">
         <span className="text-text-strong-950 font-medium">{name}</span>
         <span className="text-secondary text-text-sub-600">{summary}</span>
+        {!!preview.skipped?.length && (
+          <div role="status" className="text-secondary text-text-sub-600">
+            <span>{t("proxySub.skipped", { n: preview.skipped.length })}</span>
+            <ul className="m-0 list-disc pl-5">
+              {preview.skipped.slice(0, 5).map((reason, i) => <li key={i}>{reason}</li>)}
+            </ul>
+          </div>
+        )}
         {total != null && traffic && (
           <div className="flex flex-col gap-1.5">
             <ProgressBar value={used} max={total} aria-label={traffic} />

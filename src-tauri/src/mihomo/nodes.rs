@@ -49,12 +49,44 @@ fn scalar(v: &Value) -> Option<String> {
         _ => None,
     }
 }
+const TYPES: &[&str] = &["anytls", "hysteria2", "ss", "trojan", "tuic", "vless", "vmess"];
+pub fn supports(kind: &str) -> bool { TYPES.contains(&kind) || super::extra::KINDS.contains(&kind) }
+pub fn protocol_error(kind: &str) -> String {
+    match kind {
+        "ssr"|"snell"|"hysteria"|"wireguard"|"shadowquic"|"gost-relay"|"ssh"|"mieru"|"sudoku"|"masque"|"trusttunnel"|"openvpn"|"tailscale"|"zerotier"|"easytier" => format!("已识别 {kind}，此版本尚未支持该节点格式"),
+        "direct"|"dns"|"reject"|"rematch" => "内核策略不是可导入的代理节点".into(),
+        _ => "无法识别代理协议".into(),
+    }
+}
+const SESSIONS: &[(&str,&str)] = &[("idle-session-check-interval","idle_session_check_interval"),("idle-session-timeout","idle_session_timeout"),("min-idle-session","min_idle_session")];
 impl Node {
-    fn parse(v: &Value) -> Option<Self> {
-        let kind = v["type"].as_str()?.to_string();
-        let host = v["server"].as_str()?.to_string();
-        let port = scalar(&v["port"])?.parse().ok()?;
+    fn parse(v: &Value) -> Result<Self> {
+        let raw = v["type"].as_str().context("节点缺少 type")?.to_ascii_lowercase();
+        let kind = if raw=="hy2" {"hysteria2"} else {&raw};
+        ensure!(supports(kind), "{}", protocol_error(kind));
+        let port = if kind=="mieru" && v.get("port-range").is_some() {
+            ensure!(v.get("port").is_none(),"Mieru 的 port 与 port-range 不能同时设置");
+            range_start(&v["port-range"])?
+        } else { scalar(&v["port"]).and_then(|s|s.parse().ok()).context("节点端口无效")? };
+        let host=v["server"].as_str().context("节点缺少服务器地址")?;
+        let params = if super::extra::KINDS.contains(&kind) { super::extra::params(kind,v)? } else { Self::params(v,kind).context("节点含不支持的选项或字段类型无效")? };
+        let mut n = Self {id:String::new(),name:v["name"].as_str().unwrap_or(host).into(),kind:kind.into(),host:host.into(),port,username:String::new(),password:String::new(),country:String::new(),notes:String::new(),subscription:None,udp:v.get("udp").map(|v|v.as_bool().context("udp 必须为布尔值")).transpose()?,params};
+        let emitted = n.outbound()?;
+        if emitted["udp"]==false {ensure!(n.udp!=Some(true),"该节点版本不支持 UDP");n.udp=Some(false);}
+        if TYPES.contains(&kind) {verify_fields(v,&emitted,kind)?;}
+        Ok(n)
+    }
+    pub(crate) fn from_value(v:&Value)->Result<Self>{Self::parse(v)}
+    fn params(v: &Value,kind:&str) -> Option<BTreeMap<String,String>> {
         let mut params = BTreeMap::new();
+        if kind == "anytls" {
+            for &(field,key) in SESSIONS { if let Some(v)=v.get(field){params.insert(key.into(),scalar(v)?);} }
+        }
+        if kind == "hysteria2" {
+            for key in ["ports", "up", "down"] {
+                if !v[key].is_null() { params.insert(key.into(), scalar(&v[key])?); }
+            }
+        }
         for &(key, param) in STRINGS {
             if let Some(val) = scalar(&v[key]) {
                 params.insert(param.into(), val);
@@ -85,15 +117,15 @@ impl Node {
                 .into(),
             );
         }
-        if v["skip-cert-verify"] == true {
-            params.insert("skip_cert".into(), "true".into());
+        if let Some(val)=v.get("skip-cert-verify") {
+            params.insert("skip_cert".into(), val.as_bool()?.to_string());
         }
         if let Some(a) = v["alpn"].as_array() {
             params.insert(
                 "alpn".into(),
                 a.iter()
-                    .filter_map(Value::as_str)
-                    .collect::<Vec<_>>()
+                    .map(Value::as_str)
+                    .collect::<Option<Vec<_>>>()?
                     .join(","),
             );
         }
@@ -119,22 +151,7 @@ impl Node {
         {
             return None;
         }
-        let n = Self {
-            id: String::new(),
-            name: v["name"].as_str().unwrap_or(&host).into(),
-            kind,
-            host,
-            port,
-            username: String::new(),
-            password: String::new(),
-            country: String::new(),
-            notes: String::new(),
-            subscription: None,
-            udp: v["udp"].as_bool(),
-            params,
-        };
-        n.outbound().ok()?;
-        Some(n)
+        Some(params)
     }
     pub fn outbound(&self) -> Result<Value> {
         let p = &self.params;
@@ -147,11 +164,16 @@ impl Node {
                     .contains(|c: char| c.is_whitespace() || c.is_control()),
             "节点地址无效"
         );
+        let mut v = json!({"name":"selected","type":self.kind,"server":self.host,"port":self.port,"udp":self.udp.unwrap_or(true)});
+        if super::extra::KINDS.contains(&self.kind.as_str()) {
+            if self.kind=="mieru" && p.contains_key("port-range") {v.as_object_mut().unwrap().remove("port");}
+            super::extra::emit(&self.kind,p,&mut v)?;return Ok(v);
+        }
         let required: &[&str] = match self.kind.as_str() {
             "ss" => &["cipher", "password"],
             "vmess" | "vless" => &["uuid"],
             "tuic" => &["uuid", "password"],
-            "hysteria2" | "trojan" => &["password"],
+            "hysteria2" | "trojan" | "anytls" => &["password"],
             _ => bail!("不支持的节点协议"),
         };
         ensure!(
@@ -165,7 +187,19 @@ impl Node {
                 .is_none_or(|s| matches!(s.as_str(), "tcp" | "ws" | "grpc")),
             "不支持的传输方式"
         );
-        let mut v = json!({"name":"selected","type":self.kind,"server":self.host,"port":self.port,"udp":self.udp.unwrap_or(true)});
+        if self.kind == "anytls" {for &(field,key) in SESSIONS { if let Some(n)=p.get(key).filter(|s|!s.is_empty()){v[field]=json!(n.parse::<u32>().context("AnyTLS 会话参数须为非负整数")?);} } }
+        if self.kind == "hysteria2" {
+            if let Some(ports) = p.get("ports").filter(|v| !v.is_empty()) {
+                ensure!(ports.split(',').all(|part| {
+                    let (a,b) = part.split_once('-').unwrap_or((part,part));
+                    matches!((a.parse::<u16>(),b.parse::<u16>()),(Ok(a),Ok(b)) if a>0 && a<=b)
+                }), "HY2 跳端口格式无效");
+                v["ports"] = json!(ports);
+            }
+            for key in ["up", "down"] {
+                if let Some(value) = p.get(key).filter(|v| !v.is_empty()) { v[key] = json!(value); }
+            }
+        }
         for &(key, param) in STRINGS {
             if let Some(s) = p.get(param) {
                 v[key] = json!(s);
@@ -188,16 +222,17 @@ impl Node {
                 "sni"
             }] = json!(s);
         }
+        ensure!(p.get("plugin").is_none_or(|s|s.is_empty()), "此版本未接入 SS 插件");
         if p.get("security")
             .is_some_and(|s| matches!(s.as_str(), "tls" | "reality"))
         {
             v["tls"] = json!(true);
         }
-        if p.get("skip_cert").is_some_and(|s| s == "true") {
-            v["skip-cert-verify"] = json!(true);
+        if let Some(s)=p.get("skip_cert") {
+            v["skip-cert-verify"] = json!(s.parse::<bool>().context("证书校验设置无效")?);
         }
-        if let Some(s) = p.get("alpn") {
-            v["alpn"] = json!(s.split(',').collect::<Vec<_>>());
+        if let Some(s) = p.get("alpn").filter(|s|!s.trim().is_empty()) {
+            v["alpn"] = json!(s.split(',').map(str::trim).collect::<Vec<_>>());
         }
         for (param, section, key) in [
             ("pbk", "reality-opts", "public-key"),
@@ -205,7 +240,7 @@ impl Node {
             ("path", "ws-opts", "path"),
             ("grpc_service", "grpc-opts", "grpc-service-name"),
         ] {
-            if let Some(s) = p.get(param) {
+            if let Some(s) = p.get(param).filter(|s|!s.is_empty()) {
                 v[section][key] = json!(s);
             }
         }
@@ -216,17 +251,70 @@ impl Node {
     }
 }
 
-#[derive(Deserialize)]
-struct Feed {
-    proxies: Vec<Value>,
+fn range_start(v:&Value)->Result<u16>{v.as_str().and_then(|s|s.split_once('-')).and_then(|(a,_)|a.parse::<u16>().ok()).filter(|p|*p>0).context("Mieru 端口范围无效")}
+
+// 比较白名单转换的结果；未知字段、额外请求头或错误类型不能在保存时消失。
+fn verify_fields(input:&Value, output:&Value, kind:&str)->Result<()> {
+    fn preserved(a:&Value,b:&Value)->bool {
+        match a {Value::Object(m)=>b.is_object() && m.iter().all(|(k,v)|b.get(k).is_some_and(|out|preserved(v,out))),
+            Value::Number(_)|Value::String(_)=> a==b || (a.is_number()||b.is_number()) && scalar(a)==scalar(b), _=>a==b}
+    }
+    for (key,val) in input.as_object().context("节点须为对象")? {
+        let k=key.as_str();
+        let allowed=match k {
+            "type"|"server"|"port"|"name"|"udp"=>true,
+            "password"=>matches!(kind,"ss"|"trojan"|"hysteria2"|"anytls"|"tuic"),
+            "uuid"=>matches!(kind,"vmess"|"vless"|"tuic"),
+            "cipher"=>matches!(kind,"vmess"|"ss"),"alterId"=>kind=="vmess","flow"|"reality-opts"=>kind=="vless",
+            "network"|"ws-opts"|"grpc-opts"=>matches!(kind,"vless"|"vmess"|"trojan"),
+            "tls"=>matches!(kind,"vless"|"vmess"),
+            "sni"|"servername"|"alpn"|"skip-cert-verify"=>kind!="ss",
+            "client-fingerprint"=>matches!(kind,"anytls"|"vless"|"vmess"|"trojan"),
+            "up"|"down"|"ports"|"obfs"|"obfs-password"=>kind=="hysteria2",
+            "congestion-controller"=>kind=="tuic",
+            _=>kind=="anytls" && SESSIONS.iter().any(|(f,_)|*f==k),
+        };
+        ensure!(allowed,"{kind} 含当前无法保留的节点选项");
+        match k {
+            "name" => {ensure!(val.is_string(),"节点名称须为文本");continue;},
+            "type"=>continue,
+            "tls" if val==false && output.get("tls").is_none()=>continue,
+            _=>{}
+        }
+        let mapped=match k {"sni"|"servername" if matches!(kind,"vmess"|"vless")=>"servername", "servername"=>"sni",_=>k};
+        ensure!(output.get(mapped).is_some_and(|out|preserved(val,out)),"{kind} 的 {k} 选项不能原样保留");
+    }
+    Ok(())
 }
-pub fn parse(bytes: &[u8]) -> Result<Vec<Node>> {
-    let feed: Feed = serde_yaml_ng::from_slice(bytes)
-        .map_err(|_| anyhow::anyhow!("需要含 proxies 列表的 Clash/Mihomo YAML 订阅"))?;
-    ensure!(feed.proxies.len() <= 10000, "订阅节点过多");
-    let nodes: Vec<_> = feed.proxies.iter().filter_map(Node::parse).collect();
-    ensure!(!nodes.is_empty(), "订阅中没有可导入的受支持节点");
-    Ok(nodes)
+
+/// 粘贴支持单个映射、裸列表或订阅文档。显式协议的解析失败不能回退为 SOCKS5。
+pub fn paste(text: &str) -> Result<Option<Vec<Value>>> {
+    ensure!(text.len() <= 2 * 1024 * 1024, "粘贴内容超过 2 MiB");
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).unwrap_or("");
+    let yaml = first.starts_with('{') || first.strip_prefix('[').is_some_and(|s|s.trim_start().starts_with('{') || s.is_empty()) || first.starts_with("- ") || first == "---" || first.ends_with(':') || first.split_once(": ").is_some_and(|(k,_)| !k.is_empty() && k.bytes().all(|c|c.is_ascii_alphanumeric()||c==b'-'));
+    if !yaml { return Ok(None); }
+    let root: Value = serde_yaml_ng::from_str(text).map_err(|_| anyhow::anyhow!("节点 YAML 格式无效"))?;
+    let items = match root {
+        Value::Array(a) => a,
+        Value::Object(mut o) if o.contains_key("proxies") => match o.remove("proxies") {Some(Value::Array(a))=>a,_=>bail!("proxies 必须为列表")},
+        row @ Value::Object(_) => vec![row],
+        _ => bail!("需要节点对象或列表"),
+    };
+    ensure!(!items.is_empty() && items.len()<=10000,"节点列表为空或过长");
+    Ok(Some(items))
+}
+
+pub fn subscription(bytes: &[u8]) -> Result<(Vec<Node>,Vec<String>)> {
+    let text=std::str::from_utf8(bytes).context("订阅须为 UTF-8 文本")?.trim_start_matches('\u{feff}');
+    let (mut nodes,mut skipped)=(Vec::new(),Vec::new());
+    let mut record=|i:usize,result:Result<Node>|->Result<()> {
+        ensure!(nodes.len()+skipped.len()<10000,"订阅节点过多");
+        match result { Ok(n)=>nodes.push(n), Err(e)=>skipped.push(format!("第 {} 项：{e}",i+1)) };Ok(())
+    };
+    if let Some(values)=paste(text)? {for (i,v) in values.iter().enumerate(){record(i,Node::parse(v))?;}}
+    else {for (i,l) in text.lines().enumerate(){let l=l.trim();if !l.is_empty() && !l.starts_with('#'){record(i,super::links::parse(l).and_then(|v|Node::parse(&v)))?;}}}
+    ensure!(!nodes.is_empty(), "订阅没有可导入的节点：{}",skipped.first().map(String::as_str).unwrap_or("没有节点"));
+    Ok((nodes,skipped))
 }
 
 #[derive(Clone, Serialize, Deserialize)]

@@ -12,7 +12,7 @@ import { SelectField } from "../../../shared/ui/SelectField";
 import { useT } from "../../../shared/i18n";
 import { useInTeam } from "../../../entities/space";
 import {
-  CLASSIC_KINDS, NODE_KINDS, defaultParams, isChain, isNodeKind, kindName, proxyRotationGet, proxyRotationSet, useProxy, useRotation, useSubscriptions, viaMihomo,
+  CLASSIC_KINDS, SHARE_KINDS, defaultParams, isChain, isNodeKind, isYamlNodeKind, kindName, proxyRotationGet, proxyRotationSet, useProxy, useRotation, useSubscriptions, viaMihomo,
   type ProxyEntry, type ProxyKind,
 } from "../../../entities/proxy";
 import { ConfigPreview } from "./ConfigPreview";
@@ -200,9 +200,9 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
             <SelectField
               label={t("proxyEditor.typeLabel")}
               value={draft.kind}
-              disabled={fromSub}
+              disabled={fromSub || isYamlNodeKind(draft.kind)}
               onChange={setKind}
-              options={[...CLASSIC_KINDS, ...NODE_KINDS].map((kind) => ({ value: kind, label: kindName(kind) }))}
+              options={(isYamlNodeKind(draft.kind) ? [draft.kind] : isNodeKind(draft.kind) ? SHARE_KINDS : CLASSIC_KINDS).map((kind) => ({ value: kind, label: kindName(kind) }))}
             />
             <Field label={t("proxyEditor.countryLabel")} value={draft.country} onChange={(country) => patch({ country })} />
           </div>
@@ -221,13 +221,16 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
               onBlur={() => setBlurred(true)}
             />
             {/* NumField has no disabled prop: the fieldset passes it to the input. */}
-            <fieldset disabled={fromSub} className="contents">
+            <fieldset disabled={fromSub || (draft.kind === "mieru" && !!draft.params?.["port-range"])} className="contents">
               <NumField label={t("proxyEditor.portLabel")} value={draft.port} min={1} max={65535} onChange={(port) => patch({ port })} onInvalid={setPortBad} />
             </fieldset>
           </div>
           {isNodeKind(draft.kind) ? (
             <>
-              <NodeFields kind={draft.kind} params={draft.params ?? {}} disabled={fromSub} onChange={(params) => patch({ params })} />
+              <NodeFields kind={draft.kind} params={draft.params ?? {}} disabled={fromSub} onChange={(params) => {
+                const start = draft.kind === "mieru" && params["port-range"]?.match(/^(\d+)-\d+$/)?.[1];
+                patch(start && +start > 0 && +start <= 65535 ? { params, port: +start } : { params });
+              }} />
               <div className="flex flex-col gap-2">
                 <Switch label={t("editNode.udp")} checked={draft.udp !== false} onChange={(udp) => patch({ udp })} />
                 <p className="m-0 text-secondary text-text-soft-400">{t("editNode.udpHelp")}</p>

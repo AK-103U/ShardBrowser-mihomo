@@ -531,6 +531,17 @@ fn parse_one(line: &str, default_kind: &ProxyKind) -> Option<ProxyEntry> {
         // the way out, and encoding something already encoded would send
         // "%252C" to the proxy.
         (hp.to_string(), percent_decode_userinfo(un), percent_decode_userinfo(pw))
+    } else if let Some(bracketed) = rest.strip_prefix('[') {
+        // IPv6 地址内部的冒号不是端口或凭据分隔符。
+        let (ip, suffix) = bracketed.split_once("]:")?;
+        ip.parse::<std::net::Ipv6Addr>().ok()?;
+        let mut parts = suffix.splitn(3, ':');
+        let endpoint = format!("[{ip}]:{}", parts.next()?);
+        match (parts.next(), parts.next()) {
+            (None, None) => (endpoint, String::new(), String::new()),
+            (Some(user), Some(pass)) => (endpoint, user.into(), pass.into()),
+            _ => return None,
+        }
     } else {
         // host:port or host:port:user:pass
         let parts: Vec<&str> = rest.split(':').collect();
@@ -1587,6 +1598,16 @@ mod tests {
 
     fn entry(line: &str) -> ProxyEntry {
         parse_one(line, &ProxyKind::Socks5).expect("parses")
+    }
+
+    #[test]
+    fn bracketed_ipv6_with_or_without_credentials() {
+        for line in ["[::1]:1080", "socks5://[::1]:1080", "http://qa:fixture@[::1]:1080", "[::1]:1080:qa:fixture"] {
+            let p = entry(line);
+            assert_eq!((p.host.as_str(),p.port), ("[::1]",1080));
+            assert_eq!(p.username == "qa", line.contains("qa"));
+        }
+        assert!(parse_one("[not-ip]:1080", &ProxyKind::Socks5).is_none());
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub(crate) struct Preview {
     pub total_bytes: Option<u64>,
     pub expires_at: Option<String>,
     pub entries: Vec<Node>,
+    pub skipped: Vec<String>,
 }
 pub fn url(s: &str) -> Result<url::Url> {
     let u = url::Url::parse(s).ok().context("订阅地址无效")?;
@@ -68,10 +69,11 @@ pub async fn read(link: &str, via: Option<String>) -> Result<Preview> {
         ensure!(body.len() + b.len() <= CAP, "订阅超过 2 MiB");
         body.extend_from_slice(&b);
     }
-    let entries = tokio::task::spawn_blocking(move || nodes::parse(&body)).await??;
+    let (entries,skipped) = tokio::task::spawn_blocking(move || nodes::subscription(&body)).await??;
     Ok(Preview {
         name,
         entries,
+        skipped,
         used_bytes,
         total_bytes,
         expires_at,

@@ -1676,6 +1676,8 @@ async fn proxy_list() -> Result<Vec<serde_json::Value>, String> {
 async fn proxy_save(entry: serde_json::Value, epoch: Option<u64>) -> Result<serde_json::Value, String> {
     let t = ticket(epoch)?;
     if entry["kind"]=="chain" {return mihomo::chains::save(&t,entry);}
+    if mihomo::manual::is_node(&entry) {return mihomo::manual::save(&t,entry);}
+    if entry["id"].as_str().is_some_and(|s|s.starts_with("mh-")) {return Err("不能将节点改为普通代理，请新增代理".into());}
     let entry=serde_json::from_value(entry).map_err(|_|"普通代理参数无效")?;
     space::proxy::upsert(space::Door("proxy_save"), &t, entry).await.map(|p|serde_json::json!(p)).map_err(|e| e.to_string())
 }
@@ -1684,6 +1686,7 @@ async fn proxy_save(entry: serde_json::Value, epoch: Option<u64>) -> Result<serd
 async fn proxy_delete(id: String, epoch: Option<u64>) -> Result<(), String> {
     let t = ticket(epoch)?;
     if t.team().is_none() && id.starts_with("mh-chain-") {return mihomo::chains::delete(&t,&id);}
+    if t.team().is_none() && id.starts_with("mh-") {return mihomo::manual::delete(&t,&id);}
     space::proxy::delete(space::Door("proxy_delete"), &t, &id).await.map_err(|e| e.to_string())
 }
 
@@ -1732,7 +1735,7 @@ async fn proxy_full_test(entry: serde_json::Value, epoch: Option<u64>) -> Result
             let p = serde_json::from_value(entry).map_err(|_| "代理参数无效")?;
             space::proxy::full_test(&p).await.map_err(|e| e.to_string())
         }
-        Some("vless" | "vmess" | "ss" | "trojan" | "tuic" | "hysteria2" | "chain") => {
+        Some(k) if k == "chain" || mihomo::manual::is_node(&entry) => {
             if t.team().is_some() { return Err("Mihomo 节点测试目前仅在个人空间可用".into()); }
             mihomo::test_node(&t, entry).await
         }
@@ -1753,31 +1756,34 @@ fn proxy_last_test(id: String) -> Option<space::proxy::TestSnapshot> {
 #[tauri::command]
 async fn proxy_bulk_import(text: String, kind: String, epoch: Option<u64>) -> Result<usize, String> {
     let t = ticket(epoch)?;
-    let default_kind = match kind.as_str() {
-        "http" => space::proxy::ProxyKind::Http,
-        "https" => space::proxy::ProxyKind::Https,
-        _ => space::proxy::ProxyKind::Socks5,
-    };
-    let parsed = space::proxy::parse_bulk(&text, default_kind);
-    space::proxy::bulk_save(space::Door("proxy_bulk_import"), &t, parsed).await.map_err(|e| e.to_string())
+    save_import(space::Door("proxy_bulk_import"), &t, proxy_bulk_parse(text,kind)?).await
 }
 
 /// Parse bulk-import text without saving (preview list with per-row test).
 #[tauri::command]
-fn proxy_bulk_parse(text: String, kind: String) -> Vec<space::proxy::ProxyEntry> {
+fn proxy_bulk_parse(text: String, kind: String) -> Result<Vec<Value>,String> {
     let default_kind = match kind.as_str() {
         "http" => space::proxy::ProxyKind::Http,
         "https" => space::proxy::ProxyKind::Https,
         _ => space::proxy::ProxyKind::Socks5,
     };
-    space::proxy::parse_bulk(&text, default_kind)
+    mihomo::manual::parse(&text,default_kind).map_err(|e|e.to_string())
 }
 
 /// Persist pre-tested proxies (bulk dialog).
 #[tauri::command]
-async fn proxy_bulk_save(entries: Vec<space::proxy::ProxyEntry>, epoch: Option<u64>) -> Result<usize, String> {
+async fn proxy_bulk_save(entries: Vec<Value>, epoch: Option<u64>) -> Result<usize, String> {
     let t = ticket(epoch)?;
-    space::proxy::bulk_save(space::Door("proxy_bulk_save"), &t, entries).await.map_err(|e| e.to_string())
+    save_import(space::Door("proxy_bulk_save"), &t, entries).await
+}
+
+async fn save_import(door:space::Door,t:&space::Ticket,entries:Vec<Value>)->Result<usize,String>{
+    if entries.iter().any(mihomo::manual::is_node){
+        if !entries.iter().all(mihomo::manual::is_node){return Err("普通代理和 Mihomo 节点请分批添加；本次未写入".into());}
+        return mihomo::manual::add(t,entries);
+    }
+    let classic=entries.into_iter().map(serde_json::from_value).collect::<Result<Vec<_>,_>>().map_err(|_|"普通代理参数无效")?;
+    space::proxy::bulk_save(door,t,classic).await.map_err(|e| e.to_string())
 }
 
 // ---- Launcher ----
