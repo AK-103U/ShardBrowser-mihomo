@@ -22,8 +22,13 @@ pub(crate) use os::free_bytes;
 const PUB_BASE: &str = "https://pub-e57a7c60f6934eb09a6600bf2fc59cdc.r2.dev";
 /// Version manifest (GitHub raw) — one tiny GET yields every archive's current
 /// etag, so install/status checks never poll R2/S3 per-archive.
+///
+/// This fork's own, not upstream's: upstream overwrites the archives on
+/// `PUB_BASE` in place, so following its manifest would swap every install to
+/// whatever engine it publishes next. This one pins the engine (`archive_sha256`)
+/// and names where a copy of it is kept (`archive_base`); see `Source`.
 const MANIFEST_URL: &str =
-    "https://raw.githubusercontent.com/ProxyShard/ShardBrowser/main/runtime.json";
+    "https://raw.githubusercontent.com/AK-103U/ShardBrowser-mihomo/main/runtime.json";
 /// Whole-request budget for that GET. The window's first paint waits on
 /// `runtime_status`, so being offline has to mean a quick "no manifest" instead
 /// of a request the OS lets hang — a network that accepts the connection and
@@ -453,6 +458,13 @@ struct RemoteManifest {
     /// The build each desktop OS reports, when it is not `chromium_version`, which stays the
     /// engine's own version: it is what an installed engine is compared to.
     desktop_chromium_versions: Option<DesktopVersions>,
+    /// Where this fork keeps a copy of every archive it names (a release's
+    /// download folder), for when `PUB_BASE` no longer serves that archive.
+    /// Only an https address is taken.
+    archive_base: Option<String>,
+    /// The SHA-256 each archive must have, lowercase hex. An archive named here
+    /// is pinned: a download that does not match is refused.
+    archive_sha256: std::collections::HashMap<String, String>,
 }
 
 /// Fetch the version manifest (GitHub raw) — one request yielding every
@@ -475,42 +487,213 @@ async fn fetch_manifest_at(url: &str, budget: std::time::Duration) -> RemoteMani
             return None;
         }
         let v: serde_json::Value = resp.json().await.ok()?;
-        let archives = v
-            .get("archives")
+        Some(parse_manifest(&v))
+    }
+    inner(url, budget).await.unwrap_or_default()
+}
+
+/// A manifest read out of its JSON, published or built in.
+fn parse_manifest(v: &serde_json::Value) -> RemoteManifest {
+    let str_map = |k: &str| -> std::collections::HashMap<String, String> {
+        v.get(k)
             .and_then(|a| a.as_object())
             .map(|o| {
                 o.iter()
                     .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
                     .collect()
             })
-            .unwrap_or_default();
-        let str_field = |k: &str| v.get(k).and_then(|s| s.as_str()).map(String::from);
-        Some(RemoteManifest {
-            archives,
-            chromium_version: str_field("chromium_version"),
-            grease_brand: str_field("grease_brand"),
-            grease_version: str_field("grease_version"),
-            android_chromium_version: str_field("android_chromium_version"),
-            desktop_chromium_versions: v
-                .get("desktop_chromium_versions")
-                .and_then(|m| m.as_object())
-                .map(|o| {
-                    o.iter()
-                        .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
-                        .collect::<DesktopVersions>()
-                })
-                .filter(|m| !m.is_empty()),
-            tls: v.get("tls").filter(|t| t.is_object()).cloned(),
-            // Written as a number or a string; both mean the same thing.
-            engine_build: v.get("engine_build").and_then(|b| match b {
-                serde_json::Value::String(s) => Some(s.clone()),
-                serde_json::Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            }),
-            min_launcher_version: str_field("min_launcher_version"),
-        })
+            .unwrap_or_default()
+    };
+    let str_field = |k: &str| v.get(k).and_then(|s| s.as_str()).map(String::from);
+    RemoteManifest {
+        archives: str_map("archives"),
+        chromium_version: str_field("chromium_version"),
+        grease_brand: str_field("grease_brand"),
+        grease_version: str_field("grease_version"),
+        android_chromium_version: str_field("android_chromium_version"),
+        desktop_chromium_versions: v
+            .get("desktop_chromium_versions")
+            .and_then(|m| m.as_object())
+            .map(|o| {
+                o.iter()
+                    .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
+                    .collect::<DesktopVersions>()
+            })
+            .filter(|m| !m.is_empty()),
+        tls: v.get("tls").filter(|t| t.is_object()).cloned(),
+        // Written as a number or a string; both mean the same thing.
+        engine_build: v.get("engine_build").and_then(|b| match b {
+            serde_json::Value::String(s) => Some(s.clone()),
+            serde_json::Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        }),
+        min_launcher_version: str_field("min_launcher_version"),
+        archive_base: str_field("archive_base")
+            .filter(|b| b.starts_with("https://"))
+            .map(|b| b.trim_end_matches('/').to_string()),
+        // A value that is not 64 hex digits pins nothing rather than everything.
+        archive_sha256: str_map("archive_sha256")
+            .into_iter()
+            .filter(|(_, h)| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()))
+            .map(|(k, h)| (k, h.to_ascii_lowercase()))
+            .collect(),
     }
-    inner(url, budget).await.unwrap_or_default()
+}
+
+/// The manifest this launcher was built with (the repository's runtime.json).
+/// A download is held to it when the published one cannot be read, so a
+/// blocked raw.githubusercontent.com cannot let in whatever `PUB_BASE` serves.
+fn embedded_manifest() -> &'static RemoteManifest {
+    static M: OnceLock<RemoteManifest> = OnceLock::new();
+    M.get_or_init(|| {
+        serde_json::from_str::<serde_json::Value>(include_str!("../../runtime.json"))
+            .map(|v| parse_manifest(&v))
+            .unwrap_or_default()
+    })
+}
+
+/// Where one archive comes from, and what it has to be.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Source {
+    /// The etag the manifest knows it by: what the archive is recorded as once
+    /// it is in, whichever server it came from.
+    etag: Option<String>,
+    /// The SHA-256 it must have. With it the archive is pinned.
+    sha256: Option<String>,
+    /// This fork's copy of it. A pinned archive comes from here first; upstream's
+    /// CDN is only the last resort.
+    mirror: Option<String>,
+}
+
+impl RemoteManifest {
+    fn source(&self, key: &str) -> Source {
+        Source {
+            etag: self.archives.get(key).cloned(),
+            sha256: self.archive_sha256.get(key).cloned(),
+            mirror: self.archive_base.as_ref().map(|b| format!("{b}/{key}")),
+        }
+    }
+}
+
+/// `key`'s source per the published manifest, else per the built-in one: an
+/// unreadable manifest must not mean "take what the CDN has today".
+fn source_for(manifest: &RemoteManifest, key: &str) -> Source {
+    let published = manifest.source(key);
+    if published.etag.is_some() || published.sha256.is_some() {
+        published
+    } else {
+        embedded_manifest().source(key)
+    }
+}
+
+/// Whether a pinned archive's copy on this fork is where it is fetched from
+/// (first), rather than upstream's CDN as before. Both are needed: a mirror
+/// without a hash could not be told apart from what upstream serves.
+fn mirror_first(src: &Source) -> Option<&str> {
+    src.mirror.as_deref().filter(|_| src.sha256.is_some())
+}
+
+/// Whether upstream's CDN, as the last resort for a pinned archive, still
+/// serves that very archive. R2's etag is worked out from the content, so the
+/// same etag is the same bytes; anything else is the engine it moved on to.
+fn cdn_serves(src: &Source, cdn_etag: Option<&str>) -> bool {
+    src.etag.is_some() && src.etag.as_deref() == cdn_etag
+}
+
+/// What a finished download is recorded as. Pinned, it must hash to the pin, and
+/// is then known by the manifest's etag: a mirror's own etag (GitHub's is a
+/// storage id, not a hash) would read as "outdated" at every start. Unpinned,
+/// by the etag the server sent, as before.
+fn settle(src: &Source, server_etag: String, sha256: &str) -> Result<String> {
+    match &src.sha256 {
+        None => Ok(server_etag),
+        Some(want) if want.eq_ignore_ascii_case(sha256) => Ok(src.etag.clone().unwrap_or(server_etag)),
+        Some(want) => anyhow::bail!(
+            "the download is not the archive this build is pinned to (SHA-256 {sha256}, expected {want})"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod pin_tests {
+    use super::*;
+
+    fn pinned() -> Source {
+        Source {
+            etag: Some("abc-3".into()),
+            sha256: Some("a".repeat(64)),
+            mirror: Some("https://example.test/r/ShardX-Windows.zip".into()),
+        }
+    }
+
+    #[test]
+    fn the_built_in_manifest_pins_every_archive_this_launcher_downloads() {
+        let m = embedded_manifest();
+        let base = m.archive_base.as_deref().expect("runtime.json names archive_base");
+        assert!(base.starts_with("https://"));
+        for key in ["ShardX-Windows.zip", "ShardX-Mac-arm64.zip", "ShardX-Linux.zip", FINGERPRINTS_ARCHIVE_KEY] {
+            let s = m.source(key);
+            assert!(s.etag.is_some(), "{key}: no etag");
+            assert!(s.sha256.is_some(), "{key}: no sha256");
+            assert_eq!(s.mirror.as_deref(), Some(format!("{base}/{key}").as_str()));
+            assert!(mirror_first(&s).is_some(), "{key}: not fetched from the fork first");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_manifest_falls_back_to_the_built_in_pin() {
+        let s = source_for(&RemoteManifest::default(), "ShardX-Windows.zip");
+        assert_eq!(s, embedded_manifest().source("ShardX-Windows.zip"));
+        assert!(s.sha256.is_some());
+    }
+
+    #[test]
+    fn a_published_manifest_wins_over_the_built_in_one() {
+        let v = serde_json::json!({ "archives": { "ShardX-Windows.zip": "new-1" } });
+        let s = source_for(&parse_manifest(&v), "ShardX-Windows.zip");
+        assert_eq!(s.etag.as_deref(), Some("new-1"));
+        assert_eq!(s.sha256, None);
+        assert_eq!(mirror_first(&s), None);
+    }
+
+    #[test]
+    fn parsing_takes_only_https_bases_and_real_hashes() {
+        let v = serde_json::json!({
+            "archive_base": "http://example.test/x/",
+            "archive_sha256": { "a.zip": "A".repeat(64), "b.zip": "xyz", "c.zip": "0".repeat(63) },
+        });
+        let m = parse_manifest(&v);
+        assert_eq!(m.archive_base, None);
+        assert_eq!(m.archive_sha256.get("a.zip"), Some(&"a".repeat(64)));
+        assert!(!m.archive_sha256.contains_key("b.zip"));
+        assert!(!m.archive_sha256.contains_key("c.zip"));
+        let m = parse_manifest(&serde_json::json!({ "archive_base": "https://example.test/x/" }));
+        assert_eq!(m.archive_base.as_deref(), Some("https://example.test/x"));
+    }
+
+    #[test]
+    fn a_mirror_without_a_hash_is_not_used() {
+        assert_eq!(mirror_first(&pinned()), Some("https://example.test/r/ShardX-Windows.zip"));
+        assert_eq!(mirror_first(&Source { sha256: None, ..pinned() }), None);
+        assert_eq!(mirror_first(&Source { mirror: None, ..pinned() }), None);
+    }
+
+    #[test]
+    fn upstream_stands_in_only_with_the_pinned_archive_itself() {
+        assert!(cdn_serves(&pinned(), Some("abc-3")));
+        assert!(!cdn_serves(&pinned(), Some("def-4")));
+        assert!(!cdn_serves(&pinned(), None));
+        assert!(!cdn_serves(&Source { etag: None, ..pinned() }, None));
+    }
+
+    #[test]
+    fn a_pinned_download_is_known_by_the_manifest_etag_once_it_hashes_right() {
+        // GitHub's etag is a storage id: the record keeps the manifest's.
+        assert_eq!(settle(&pinned(), "0x8DF4D4A98694A53".into(), &"A".repeat(64)).unwrap(), "abc-3");
+        assert!(settle(&pinned(), "abc-3".into(), &"b".repeat(64)).is_err());
+        // Unpinned: the server's etag, as before.
+        assert_eq!(settle(&Source::default(), "srv".into(), "anything").unwrap(), "srv");
+    }
 }
 
 #[cfg(test)]
@@ -1804,7 +1987,8 @@ pub async fn runtime_install(window: Window, force: bool) -> Result<RuntimeStatu
     // Fingerprint seed: overwrites bundled templates, leaves user-added files;
     // skipped when the etag matches. User-added FP get version-migrated below.
     let fp_remote = manifest.archives.get(FINGERPRINTS_ARCHIVE_KEY).map(|s| s.as_str());
-    let fp_etag = install_fingerprints(&window, force, local.fingerprints_etag.as_deref(), fp_remote)
+    let fp_src = source_for(&manifest, FINGERPRINTS_ARCHIVE_KEY);
+    let fp_etag = install_fingerprints(&window, force, local.fingerprints_etag.as_deref(), fp_remote, &fp_src)
         .await
         .map_err(|e| e.to_string())?
         .or(local.fingerprints_etag.clone());
@@ -1940,7 +2124,7 @@ async fn install_engine(
             let l = layout.clone();
             let dl = match blocking(move || swap::downloaded(&l)).await.ok().flatten().filter(|d| fits(&d.etag)) {
                 Some(d) => d,
-                None => download_engine(window, spec, layout).await?,
+                None => download_engine(window, spec, layout, &source_for(manifest, &spec.key)).await?,
             };
             progress(window, spec, "extract", dl.size, dl.size, 100);
             let l = layout.clone();
@@ -1971,6 +2155,7 @@ async fn download_engine(
     window: &Window,
     spec: &ArchiveSpec,
     layout: &swap::Layout,
+    src: &Source,
 ) -> Result<swap::Downloaded, swap::Failure> {
     swap::drop_download(layout);
     let ops = swap::Ops::real(layout);
@@ -1978,7 +2163,7 @@ async fn download_engine(
         let need = total.saturating_mul(1 + swap::UNPACK_GUESS).saturating_add(swap::SPACE_MARGIN);
         swap::room(&ops, &layout.base, need)
     };
-    let etag = match fetch(window, spec, &layout.part(), room).await {
+    let etag = match fetch(window, spec, &layout.part(), room, src).await {
         Ok(etag) => etag,
         Err(e) => {
             let _ = fs::remove_file(layout.part());
@@ -2016,6 +2201,7 @@ async fn install_fingerprints(
     force: bool,
     local_etag: Option<&str>,
     remote_etag: Option<&str>,
+    src: &Source,
 ) -> Result<Option<String>> {
     if !force {
         if let (Some(local), Some(remote)) = (local_etag, remote_etag) {
@@ -2035,7 +2221,7 @@ async fn install_fingerprints(
     let _ = fs::remove_dir_all(&staging);
     fs::create_dir_all(&staging)?;
     let zip = staging.join(format!("{}.part", spec.key));
-    let etag = fetch(window, &spec, &zip, |_| Ok(())).await?;
+    let etag = fetch(window, &spec, &zip, |_| Ok(()), src).await?;
     progress(window, &spec, "extract", 0, 0, 100);
     let (z, s) = (zip.clone(), staging.clone());
     tokio::task::spawn_blocking(move || swap::unzip(&z, &s)).await??;
@@ -2069,31 +2255,91 @@ async fn install_fingerprints(
 }
 
 /// Streams `spec` into `part`, emitting `runtime:progress`. `room` vets the
-/// size the server announces before a byte is written. Returns the etag.
+/// size the server announces before a byte is written. Returns the etag the
+/// archive is recorded as (see `settle`).
+///
+/// A pinned archive (`mirror_first`) comes from this fork's copy. Upstream's
+/// CDN is tried only when that copy cannot be had, and only while it still
+/// serves the pinned archive itself. Unpinned, the CDN as before.
 async fn fetch(
     window: &Window,
     spec: &ArchiveSpec,
     part: &Path,
     room: impl Fn(u64) -> Result<(), swap::Failure>,
+    src: &Source,
 ) -> Result<String> {
-    let url = format!("{PUB_BASE}/{}", spec.key);
-    let mut resp = reqwest::Client::new().get(&url).send().await?.error_for_status()?;
+    let client = reqwest::Client::new();
+    let cdn = format!("{PUB_BASE}/{}", spec.key);
+    let Some(mirror) = mirror_first(src) else {
+        let resp = open(&client, &cdn).await?;
+        let (etag, sha) = stream(window, spec, part, &room, resp).await?;
+        return settle(src, etag, &sha);
+    };
+
+    let mirror_err = match open(&client, mirror).await {
+        Ok(resp) => match stream(window, spec, part, &room, resp).await {
+            Ok((etag, sha)) => match settle(src, etag, &sha) {
+                Ok(etag) => return Ok(etag),
+                Err(e) => e,
+            },
+            Err(e) => e,
+        },
+        Err(e) => e,
+    };
+    // Too little disk is the disk's answer, not the server's: no second try.
+    if mirror_err.downcast_ref::<swap::Failure>().is_some() {
+        return Err(mirror_err);
+    }
+    eprintln!("[runtime] this fork's copy of {} failed ({mirror_err:#}); trying upstream's CDN", spec.key);
+
+    let resp = open(&client, &cdn).await.map_err(|e| {
+        anyhow::anyhow!("this fork's copy could not be downloaded ({mirror_err:#}), nor upstream's ({e:#})")
+    })?;
+    if !cdn_serves(src, header_etag(&resp).as_deref()) {
+        anyhow::bail!(
+            "this fork's copy could not be downloaded ({mirror_err:#}), and upstream's CDN serves another build than the pinned one"
+        );
+    }
+    let (etag, sha) = stream(window, spec, part, &room, resp).await?;
+    settle(src, etag, &sha)
+}
+
+/// A GET that answered with success.
+async fn open(client: &reqwest::Client, url: &str) -> Result<reqwest::Response> {
+    Ok(client.get(url).send().await?.error_for_status()?)
+}
+
+/// The etag a response names, without its quotes.
+fn header_etag(resp: &reqwest::Response) -> Option<String> {
+    resp.headers()
+        .get("etag")
+        .and_then(|v| v.to_str().ok())
+        .map(|s| s.trim_matches('"').to_string())
+}
+
+/// The body of `resp` into `part`. Returns the server's etag and the SHA-256 of
+/// what arrived.
+async fn stream(
+    window: &Window,
+    spec: &ArchiveSpec,
+    part: &Path,
+    room: &impl Fn(u64) -> Result<(), swap::Failure>,
+    mut resp: reqwest::Response,
+) -> Result<(String, String)> {
+    use sha2::{Digest, Sha256};
     let total = resp.content_length().unwrap_or(0);
     if total > 0 {
         room(total)?;
     }
-    let etag = resp
-        .headers()
-        .get("etag")
-        .and_then(|v| v.to_str().ok())
-        .map(|s| s.trim_matches('"').to_string())
-        .unwrap_or_default();
+    let etag = header_etag(&resp).unwrap_or_default();
 
     let mut out = tokio::fs::File::create(part).await?;
+    let mut hasher = Sha256::new();
     let mut received: u64 = 0;
     let mut last_pct: u64 = u64::MAX;
     while let Some(chunk) = resp.chunk().await? {
         out.write_all(&chunk).await?;
+        hasher.update(&chunk);
         received += chunk.len() as u64;
         // Emit once per integer percent.
         let pct = if total > 0 { received * 100 / total } else { 0 };
@@ -2108,7 +2354,7 @@ async fn fetch(
     if total > 0 && received != total {
         anyhow::bail!("the download stopped at {received} of {total} bytes");
     }
-    Ok(etag)
+    Ok((etag, format!("{:x}", hasher.finalize())))
 }
 
 /// First-4-bytes magic check; matches ELF + every Mach-O flavour.

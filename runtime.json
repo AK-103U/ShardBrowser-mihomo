@@ -9,6 +9,16 @@
     "ShardX-Widevine-Win.zip": "8852779330edb7ac2096e0d21dc3afb5",
     "ShardX-Windows.zip": "ad7523df152a3e88df19b9d9b9df97b7-25"
   },
+  "archive_base": "https://github.com/AK-103U/ShardBrowser-mihomo/releases/download/engine-158.0.8127.37-build4",
+  "archive_sha256": {
+    "ShardX-Fingerprints.zip": "eb011924c4948338cd1b06f68ec8c05f3dc5df8d296fee5c5a10aa910152a898",
+    "ShardX-Linux.zip": "872c67c4cdc62a862f09d3f186a75f02d8471427076c5eb73ed53688354a906b",
+    "ShardX-Mac-arm64.zip": "c4ba7456f6e2889a4efb3a5cb700d683af4e8ef8d6c2891e09c68dc3518e8271",
+    "ShardX-Widevine-Linux.zip": "44fb1a3afd884d650904b88637eef8cede162ea5d302292a7b8813deafb751dc",
+    "ShardX-Widevine-Mac-arm64.zip": "5c2f78dd705e8f842455136eeeb358805cc721288cd268e079676a557eeabf92",
+    "ShardX-Widevine-Win.zip": "8b32e3627b998964aa53670f85756c7bc2127780c2aa5cc06fbf4fd0bcb07862",
+    "ShardX-Windows.zip": "a8efba3a2e086e1fc7cafb054369c52ce8d64fa2812cb244092492c6f0c89724"
+  },
   "chromium_version": "158.0.8127.36",
   "android_chromium_version": "158.0.8127.42",
   "desktop_chromium_versions": {
