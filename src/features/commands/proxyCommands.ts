@@ -1,12 +1,14 @@
 import { t } from "../../shared/i18n";
-import { AddIcon, CopyIcon, DeleteIcon, DownloadIcon, PeekIcon, RefreshIcon, SyncIcon } from "../../shared/icons";
+import { AddIcon, CopyIcon, DeleteIcon, DownloadIcon, PeekIcon, RefreshIcon, RouteIcon, SyncIcon } from "../../shared/icons";
 import { clip } from "../../shared/lib/clipboard";
+import { confirmModal } from "../../shared/model/confirm";
 import { toast } from "../../shared/model/toast";
 import { useNav } from "../../shared/model/navigation";
 import { defineCommands, type Command } from "../../shared/commands";
-import { useProxy } from "../../entities/proxy";
+import { chainsUsing, isChain, proxyLabel, useChainEditor, useProxy, type ProxyEntry } from "../../entities/proxy";
 import { useProfileUi } from "../../entities/profile";
 import { onProxy, teamRefusal } from "../../entities/space";
+import { fmtList } from "../../shared/lib/format";
 
 const store = () => useProxy.getState();
 const byId = (id: string) => store().proxies.find((p) => p.id === id);
@@ -70,6 +72,23 @@ export const PROXY_COMMANDS: readonly Command[] = [
     run: (s) => useProfileUi.getState().openAssignFrom({ kind: "proxies", proxyIds: s.ids }),
   },
   {
+    // The chain editor, opened on these proxies in the list's order. A chain
+    // is made of proxies, so it needs two or more, none of them a chain.
+    ...LIST, id: "proxy.makeChain", scope: "selection", group: "organize", icon: RouteIcon,
+    focusAfter: true,
+    label: () => t("commands.makeChain"),
+    surfaces: ["bulkBar", "palette"],
+    disabled: (s) => {
+      const chosen = s.ids.map((id) => byId(id)).filter((p): p is ProxyEntry => !!p);
+      if (chosen.length < 2) return t("commands.makeChainPick");
+      return chosen.some(isChain) ? t("commands.makeChainNoChain") : null;
+    },
+    run: (s) => {
+      const order = new Map(store().proxies.map((p, i) => [p.id, i] as const));
+      useChainEditor.getState().openNew([...s.ids].sort((a, b) => (order.get(a) ?? 0) - (order.get(b) ?? 0)));
+    },
+  },
+  {
     ...LIST, id: "proxy.export", scope: "selection", group: "copy", icon: CopyIcon,
     label: () => t("commands.export"),
     surfaces: ["bulkBar", "palette"],
@@ -87,7 +106,27 @@ export const PROXY_COMMANDS: readonly Command[] = [
     disabled: (s) => noneMay(s.ids, "delete"),
     // Behind an Undo toast (ruling 18): deleted proxies leave the selection,
     // and Undo or a failure puts them back in it (A Tasks 9 and 14).
-    run: (s) => (s.ids.length === 1 ? store().removeProxy(s.ids[0]) : store().bulkDelete(s.ids)),
+    run: async (s) => {
+      // A chain that runs through a proxy being deleted stops working: ask
+      // first, unless the chain goes too.
+      const deleting = new Set(s.ids);
+      const users = new Map<string, ProxyEntry>();
+      for (const id of s.ids) for (const c of chainsUsing(id, store().proxies)) if (!deleting.has(c.id)) users.set(c.id, c);
+      if (users.size > 0) {
+        const chains = [...users.values()];
+        const one = s.ids.length === 1 ? byId(s.ids[0]) : undefined;
+        const ok = await confirmModal({
+          title: one ? t("proxyDelete.titleOne", { name: proxyLabel(one) }) : t("proxyDelete.titleMany", { n: s.ids.length }),
+          message: chains.length === 1
+            ? t("proxyDelete.chainsUseOne", { names: proxyLabel(chains[0]) })
+            : t("proxyDelete.chainsUse", { n: chains.length, names: fmtList(chains.map(proxyLabel)) }),
+          confirmLabel: t("commands.delete"),
+          danger: true,
+        });
+        if (!ok) return;
+      }
+      return s.ids.length === 1 ? store().removeProxy(s.ids[0]) : store().bulkDelete(s.ids);
+    },
   },
   {
     ...LIST, id: "proxy.select", scope: "active", group: "select",

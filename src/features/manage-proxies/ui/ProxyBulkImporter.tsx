@@ -1,28 +1,52 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Badge, Button, Checkbox, IconButton, Modal, Select, Textarea, Tooltip } from "@proxyshard/shardx-ui-kit";
+import { Alert, Badge, Button, Checkbox, IconButton, Modal, SegmentControl, Select, Textarea, Tooltip, ProgressBar } from "@proxyshard/shardx-ui-kit";
 import { RefreshIcon } from "../../../shared/icons";
 import { CountryFlag } from "../../../shared/ui/CountryFlag";
-import { ProxyKind } from "../../../shared/ui/ProxyAddress";
+import { ProtocolPill } from "../../../shared/ui/ProtocolPill";
 import { WindowedRows } from "../../../shared/ui/WindowedRows";
 import { toast } from "../../../shared/model/toast";
 import { useT } from "../../../shared/i18n";
 import type { ProxyEntry, BulkRowState } from "../../../entities/proxy";
-import { proxyBulkParse, proxyBulkSave, proxyFullTest, proxyStatus, sameProxy, useProxy } from "../../../entities/proxy";
+import {
+  isNodeKind, proxyBulkParse, proxyBulkSave, proxyFullTest, proxyStatus, sameProxy, useMihomo, useProxy, useSubscriptions,
+} from "../../../entities/proxy";
+import { SubscriptionImportBody, SubscriptionImportFooter, useSubscriptionImport } from "./SubscriptionImport";
 
+type ImportTab = "paste" | "subscription";
 /// `onClose` gets the id of the proxy saved when it was the only one, for the
 /// page to open in Peek (or not, when the setup checklist opened the importer).
 export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (added?: string) => void }) {
   const t = useT();
+  const [tab, setTab] = useState<ImportTab>(() => useSubscriptions.getState().importTab);
   const [text, setText] = useState("");
   const [kind, setKind] = useState<ProxyEntry["kind"]>("socks5");
   const [rows, setRows] = useState<BulkRowState[]>([]);
   const [busy, setBusy] = useState(false);
+  const mihomo = useMihomo((s) => s.status);
+  const downloading = mihomo?.downloading ?? null;
   // A second press while the first is saving would save it again.
   const adding = useRef(false);
   // Closed while Add saved (Esc, the backdrop, Cancel): the proxies are
   // still added, but no Peek opens for a dialog the person already left.
   const openRef = useRef(open);
   openRef.current = open;
+  const sub = useSubscriptionImport(() => onClose());
+
+  // Each opening starts on the tab the caller asked for, and reads whether
+  // Mihomo is on this computer.
+  useEffect(() => {
+    if (!open) return;
+    setTab(useSubscriptions.getState().importTab);
+    void useMihomo.getState().load();
+  }, [open]);
+
+  // The download's progress is read every half second while it runs.
+  const isDownloading = downloading != null;
+  useEffect(() => {
+    if (!isDownloading) return;
+    const id = setInterval(() => { void useMihomo.getState().load(); }, 500);
+    return () => clearInterval(id);
+  }, [isDownloading]);
 
   const parse = async () => {
     if (!text.trim()) { toast.err(t("proxyBulkImporter.nothingToParse")); return; }
@@ -57,6 +81,8 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
     if (!entry) return;
     put(idx, { status: "testing" });
     try {
+      // A node first makes sure Mihomo is on this computer.
+      if (isNodeKind(entry.kind)) await useMihomo.getState().ensure();
       const snap = await proxyFullTest(entry);
       put(idx, {
         status: proxyStatus(snap) === "ok" ? "ok" : "fail",
@@ -124,8 +150,28 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
     }
   };
 
+  const download = () => {
+    void useMihomo.getState().download().catch((e) => toast.fail({ title: t("proxyImport.downloadFailed"), detail: e }));
+  };
+
   const allSel = rows.length > 0 && rows.every((r) => r.selected);
   const selCount = rows.filter((r) => r.selected).length;
+  // Rows that are nodes, sent through Mihomo, while it is not on this computer.
+  const needMihomo = rows.filter((r) => isNodeKind(r.entry.kind)).length;
+  const tabs = [
+    { label: t("proxyImport.tabPaste"), value: "paste" },
+    { label: t("proxyImport.tabSubscription"), value: "subscription" },
+  ];
+
+  const pasteFooter = rows.length === 0 ? (
+    <Button variant="primary" mode="filled" size="xsmall" disabled={busy} onClick={parse}>
+      {t("proxyBulkImporter.parse")}
+    </Button>
+  ) : (
+    <Button variant="primary" mode="filled" size="xsmall" onClick={saveSelected}>
+      {selCount === 1 ? t("proxyBulkImporter.importCountOne") : t("proxyBulkImporter.importCount", { n: selCount })}
+    </Button>
+  );
 
   return (
     <Modal
@@ -133,26 +179,34 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
       onClose={() => onClose()}
       title={t("proxyBulkImporter.title")}
       size="lg"
-      // Pasted lines or parsed rows: Esc and the backdrop ask first (IFACE-08).
-      dirty={text.trim() !== "" || rows.length > 0}
+      // Pasted lines, parsed rows or a subscription link under way: Esc and
+      // the backdrop ask first (IFACE-08).
+      dirty={text.trim() !== "" || rows.length > 0 || sub.dirty}
       footer={
-        <div className="flex items-center justify-end gap-2">
-          {/* Cancel cannot stop a save that has started (Esc and the backdrop close without a Peek). */}
-          <Button variant="neutral" mode="stroke" size="xsmall" disabled={busy && rows.length === 0} onClick={() => onClose()}>{t("proxyBulkImporter.cancel")}</Button>
-          {rows.length === 0 ? (
-            <Button variant="primary" mode="filled" size="xsmall" disabled={busy} onClick={parse}>
-              {t("proxyBulkImporter.parse")}
-            </Button>
-          ) : (
-            <Button variant="primary" mode="filled" size="xsmall" onClick={saveSelected}>
-              {selCount === 1 ? t("proxyBulkImporter.importCountOne") : t("proxyBulkImporter.importCount", { n: selCount })}
-            </Button>
-          )}
-        </div>
+        tab === "subscription" ? (
+          <div className="flex items-center justify-end gap-2">
+            <SubscriptionImportFooter s={sub} onCancel={() => onClose()} />
+          </div>
+        ) : (
+          <div className="flex items-center justify-end gap-2">
+            {/* Cancel cannot stop a save that has started (Esc and the backdrop close without a Peek). */}
+            <Button variant="neutral" mode="stroke" size="xsmall" disabled={busy && rows.length === 0} onClick={() => onClose()}>{t("proxyBulkImporter.cancel")}</Button>
+            {pasteFooter}
+          </div>
+        )
       }
     >
       <div className="flex min-h-0 flex-col gap-3">
-        {rows.length === 0 ? (
+        <SegmentControl
+          aria-label={t("proxyBulkImporter.title")}
+          size="small"
+          items={tabs}
+          value={tab}
+          onChange={(v) => setTab(v as ImportTab)}
+        />
+        {tab === "subscription" ? (
+          <SubscriptionImportBody s={sub} />
+        ) : rows.length === 0 ? (
           <>
             <Select
               label={t("proxyBulkImporter.defaultTypeLabel")}
@@ -171,7 +225,7 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
               className="mono"
               value={text}
               onChange={(e) => setText(e.target.value)}
-              placeholder={t("proxyBulkImporter.pastePlaceholder")}
+              placeholder={t("proxyImport.pastePlaceholder")}
             />
             <p className="m-0 text-secondary text-text-soft-400">
               {t("proxyBulkImporter.duplicatesNote")}
@@ -179,6 +233,23 @@ export function ProxyBulkImporter({ open, onClose }: { open: boolean; onClose: (
           </>
         ) : (
           <>
+            {mihomo?.installed === false && needMihomo > 0 && (
+              <Alert
+                status="information"
+                variant="light"
+                role="status"
+                action={downloading == null ? (
+                  <Button variant="neutral" mode="stroke" size="3xsmall" onClick={download}>{t("proxyImport.downloadNow")}</Button>
+                ) : undefined}
+              >
+                {needMihomo === 1 ? t("proxyImport.mihomoNeededOne") : t("proxyImport.mihomoNeeded", { n: needMihomo })}
+                {downloading != null && (
+                  <div className="mt-2">
+                    <ProgressBar value={downloading} aria-label={t("proxyImport.downloadNow")} />
+                  </div>
+                )}
+              </Alert>
+            )}
             <div className="flex items-center gap-3 pb-1.5">
               <Checkbox
                 checked={allSel}
@@ -239,6 +310,8 @@ const ImportRow = memo(function ImportRow({ r, i, onToggle, onTest }: {
   onTest: (i: number) => void;
 }) {
   const t = useT();
+  // A name that is only the address says nothing new; the address shows anyway.
+  const named = r.entry.name && r.entry.name !== `${r.entry.host}:${r.entry.port}`;
   return (
     <div
       // A click anywhere on the row toggles its box, once (owner).
@@ -251,13 +324,12 @@ const ImportRow = memo(function ImportRow({ r, i, onToggle, onTest }: {
         aria-label={t("proxyBulkImporter.selectRow", { host: `${r.entry.host}:${r.entry.port}` })}
         onChange={() => onToggle(i)}
       />
-      {/* Owner feedback 5n: the same 12 px, muted look every
-          other type+address pairing uses, not a colored badge —
-          type and address stay one look everywhere they show. */}
-      <ProxyKind kind={r.entry.kind} />
+      {/* The protocol as a neutral chip, the same look every other list uses. */}
+      <ProtocolPill kind={r.entry.kind} />
       <Tooltip content={`${r.entry.host}:${r.entry.port}${r.entry.username ? " @" + r.entry.username : ""}`}>
-        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-mono text-text-sub-600">
-          {r.entry.host}:{r.entry.port}
+        <span className="min-w-0 overflow-hidden text-ellipsis whitespace-nowrap text-secondary">
+          {named && <span className="text-text-strong-950">{r.entry.name} </span>}
+          <span className="text-mono text-text-sub-600">{r.entry.host}:{r.entry.port}</span>
           {r.entry.username && <span className="text-text-soft-400">, {r.entry.username}</span>}
         </span>
       </Tooltip>
@@ -267,7 +339,7 @@ const ImportRow = memo(function ImportRow({ r, i, onToggle, onTest }: {
         {r.status === "ok" && (
           <>
             <Tooltip content={t("proxyBulkImporter.tcpTime", { ms: String(r.tcp_ms) })}><Badge color="success" size="small">{t("proxyBulkImporter.active")}</Badge></Tooltip>
-            {r.entry.kind === "socks5" && r.udp_ms != null && (
+            {(r.entry.kind === "socks5" || isNodeKind(r.entry.kind)) && r.udp_ms != null && (
               <Tooltip content={t("proxyBulkImporter.udpRelayWorks", { ms: r.udp_ms })}><Badge color="primary" size="small">UDP</Badge></Tooltip>
             )}
             {r.country && (

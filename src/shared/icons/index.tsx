@@ -13,6 +13,7 @@ import {
   BookmarkAdd01Icon,
   BrowserIcon,
   Route01Icon,
+  DragDropVerticalIcon,
   ShoppingCart01Icon,
   FingerPrintIcon,
   Settings01Icon,
@@ -159,6 +160,8 @@ export const AndroidOsIcon = make(AndroidIcon);
 
 /* ── Actions / affordances ── */
 export const RouteIcon = make(Route01Icon);
+/** The grip beside a chain hop: reorder by dragging. */
+export const DragHandleIcon = make(DragDropVerticalIcon);
 export const SearchIcon = make(Search01Icon);
 export const CopyIcon = make(Copy01Icon);
 export const DownloadIcon = make(Download04Icon);

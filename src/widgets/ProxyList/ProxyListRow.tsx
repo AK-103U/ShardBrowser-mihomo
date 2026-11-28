@@ -1,6 +1,6 @@
-import { memo, useMemo, useRef, type ReactNode } from "react";
+import { Fragment, memo, useMemo, useRef, type ReactNode } from "react";
 import { Checkbox, cn, IconButton, swallowFollowUpClick, Tooltip, useLongPress, type ContextMenuApi } from "@proxyshard/shardx-ui-kit";
-import { AlertCircleIcon, MoreIcon } from "../../shared/icons";
+import { AlertCircleIcon, ChevronRightIcon, MoreIcon } from "../../shared/icons";
 import { CountryFlag } from "../../shared/ui/CountryFlag";
 import { RowHoverActions, rowButtonDangerHoverClass, rowButtonHoverClass } from "../../shared/ui/RowHoverActions";
 import { ProtocolPill } from "../../shared/ui/ProtocolPill";
@@ -9,16 +9,19 @@ import { fmtTs, HOST_OS } from "../../shared/lib/utils";
 import { slideDelayOf } from "../../shared/lib/arrival";
 import { useT } from "../../shared/i18n";
 import { useRightsChange } from "../../entities/space";
-import { proxyStatus, useProxy, type ProxyColumnId, type ProxyEntry } from "../../entities/proxy";
+import { chainOf, exitOf, isChain, proxyStatus, useProxy, type ProxyColumnId, type ProxyEntry } from "../../entities/proxy";
 import { ariaOf, capOf, command, commandsFor, iconOf, menuItemsFor, proxyRowSubject, reasonOf, runCommand } from "../../features/commands";
 import { pointerMoved } from "../../shared/lib/pointer";
 import { rowFill } from "../../shared/ui/rowFill";
+import { routeNames } from "./route";
 
 /// One 36 px line of the Proxies list, positioned by the list (`top`).
 /// Memoized: a row renders again only when its own props or store values change (PERF-02).
-export const ProxyListRow = memo(function ProxyListRow({ proxy, profileCount, top, columns, order, ipInTip, rowIndex, active, inPeek, tabbable, onMenu }: {
+export const ProxyListRow = memo(function ProxyListRow({ proxy, profileCount, top, columns, order, ipInTip, rowIndex, active, inPeek, tabbable, onMenu, byId }: {
   proxy: ProxyEntry;
   profileCount: number;
+  /** Every proxy by id: a chain's route and exit are read from it. */
+  byId: ReadonlyMap<string, ProxyEntry>;
   top: number;
   columns: string;
   /** The data columns on screen, in the header's order (owner feature 2026-09-26). */
@@ -89,7 +92,14 @@ export const ProxyListRow = memo(function ProxyListRow({ proxy, profileCount, to
     : status === "failed"
       ? snap!.geo_error ? t("proxyList.statusFailedWhy", { when: fmtTs(snap!.last_seen), why: snap!.geo_error }) : t("proxyList.statusFailed", { when: fmtTs(snap!.last_seen) })
     : undefined;
-  const cc = snap?.country_code || p.country;
+  // A chain's route, and the exit websites see: its place is the exit's
+  // until its own test finds one.
+  const chain = isChain(p);
+  const links = chain ? chainOf(p, byId) : [];
+  const exit = exitOf(p, byId) ?? p;
+  const exitSnap = useProxy((s) => s.snapshots[exit.id]);
+  const geo = chain && !snap?.country_code ? exitSnap : snap;
+  const cc = geo?.country_code || exit.country;
 
   // One cell per data column, in the header's order (owner feature
   // 2026-09-26). Each case is the cell as it was; only its place moved.
@@ -124,17 +134,36 @@ export const ProxyListRow = memo(function ProxyListRow({ proxy, profileCount, to
         // hue (SOCKS5 violet, HTTP blue, HTTPS magenta), the Folder and Tag
         // chips' recipe, so a row's chips match.
         return <div key="type" role="gridcell" data-cell="type" className="flex min-w-0 items-center"><ProtocolPill kind={p.kind} /></div>;
-      case "address":
+      case "address": {
+        if (chain) {
+          // The route in order, a chevron between hops; the whole route in the tooltip.
+          const names = routeNames(links, t);
+          return (
+            <Tooltip key="address" content={names.join(t("proxyRoute.comma"))} warm={false}>
+              <div role="gridcell" data-cell="address" data-role="proxy-address" className="flex min-w-0 items-center gap-1 overflow-hidden whitespace-nowrap text-secondary text-text-sub-600">
+                {links.map((l, i) => (
+                  <Fragment key={l.missing ? `missing-${l.id}-${i}` : l.proxy.id}>
+                    {i > 0 && <ChevronRightIcon aria-hidden="true" className="size-[12px] shrink-0 text-icon-soft-400" />}
+                    {l.missing
+                      ? <span className="shrink-0 text-warning-text">{t("proxyRoute.deletedHop")}</span>
+                      : <span className="min-w-0 truncate">{names[i]}</span>}
+                  </Fragment>
+                ))}
+              </div>
+            </Tooltip>
+          );
+        }
         return (
           <Tooltip key="address" content={address} whenTruncated>
             <div role="gridcell" data-cell="address" data-role="proxy-address" className="min-w-0 truncate text-mono text-text-sub-600">{address}</div>
           </Tooltip>
         );
+      }
       case "country":
         return (
           <div key="country" role="gridcell" data-cell="country" className="flex min-w-0 items-center gap-1.5 text-secondary text-text-sub-600">
             {/* A city cut by the column's width shows whole on hover (autofit review I1). */}
-            {cc ? <><CountryFlag cc={cc} /><Tooltip content={snap?.city || cc} whenTruncated warm={false}><span className="truncate">{snap?.city || cc}</span></Tooltip></> : <span className="text-text-soft-400">—</span>}
+            {cc ? <><CountryFlag cc={cc} /><Tooltip content={geo?.city || cc} whenTruncated warm={false}><span className="truncate">{geo?.city || cc}</span></Tooltip></> : <span className="text-text-soft-400">—</span>}
           </div>
         );
       case "profiles":

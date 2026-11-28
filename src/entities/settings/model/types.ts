@@ -31,6 +31,17 @@ export type Settings = {
   ext_update_check?: boolean;
   /** #154: the saved proxy the launcher reaches the Web Store through; none, it does not. */
   store_proxy?: string | null;
+  /** Mihomo: one process for every profile ("shared", the default), or one per profile. */
+  mihomo_process_mode?: "shared" | "per_profile";
+  /** What Mihomo writes to its log. */
+  mihomo_log_level?: "silent" | "error" | "warning" | "info" | "debug";
+  /** Hours between updates a new subscription starts with; 0 is by hand only. */
+  sub_interval_hours?: number;
+  /** The proxy new subscriptions are read through; none, directly. */
+  sub_via?: string | null;
+  /** The most hops a chain may have (3 when absent, 2 to 10). A lower limit
+   *  leaves longer chains working; they can then only lose hops. */
+  chain_max_hops?: number;
 };
 
 /** Where profiles, user-data, extensions and the trash live. */

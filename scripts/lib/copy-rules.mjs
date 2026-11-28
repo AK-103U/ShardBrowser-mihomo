@@ -17,6 +17,8 @@ export const PROPER = new Set([
   "Cmd", "Ctrl", "Shift", "Alt", "Option", "Enter", "Esc", "Tab", "Space", "Backspace", "Delete", "Home", "End",
   // Languages are names in English ("Release notes are in English"), G3.
   "English", "Chinese",
+  // Mihomo and the protocols it runs (VLESS, VMess and the rest are acronyms or inner caps).
+  "Mihomo", "MetaCubeX", "Clash", "Trojan", "Shadowsocks", "Hysteria2", "Reality",
 ]);
 
 /** The keys of the profile template's own copy (#145): the one place “template”

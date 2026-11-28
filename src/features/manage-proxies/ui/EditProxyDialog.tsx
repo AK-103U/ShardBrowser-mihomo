@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { DialogModal, IconButton, Input, useLatched } from "@proxyshard/shardx-ui-kit";
+import { Alert, DialogModal, IconButton, Input, Switch, useLatched } from "@proxyshard/shardx-ui-kit";
 import { EyeIcon, EyeOffIcon } from "../../../shared/icons";
 import { isMod } from "../../../shared/lib/keyboard";
 import { commitFocusedField } from "../../../shared/lib/commitField";
@@ -10,9 +10,35 @@ import { Field } from "../../../shared/ui/Field";
 import { NumField } from "../../../shared/ui/NumField";
 import { SelectField } from "../../../shared/ui/SelectField";
 import { useT } from "../../../shared/i18n";
-import { proxyRotationGet, proxyRotationSet, useProxy, useRotation, type ProxyEntry } from "../../../entities/proxy";
+import { useInTeam } from "../../../entities/space";
+import {
+  CLASSIC_KINDS, NODE_KINDS, defaultParams, isChain, isNodeKind, kindName, proxyRotationGet, proxyRotationSet, useProxy, useRotation, useSubscriptions, viaMihomo,
+  type ProxyEntry, type ProxyKind,
+} from "../../../entities/proxy";
+import { ConfigPreview } from "./ConfigPreview";
+import { NodeFields, missingNodeField } from "./NodeFields";
+import { ShareCredentialsField } from "./ShareCredentialsField";
 
+/// The flat fields, compared as they are.
 const FIELDS = ["name", "kind", "host", "port", "username", "password", "country", "notes"] as const;
+/// The rest of what a save writes: the node settings and sharing.
+const DEEP = ["params", "udp", "share_credentials"] as const;
+const KEYS = [...FIELDS, ...DEEP] as const;
+type Key = (typeof KEYS)[number];
+
+const sortedParams = (p: Record<string, string> | undefined) =>
+  Object.fromEntries(Object.entries(p ?? {}).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+
+/// What a field is compared by: an absent value is its default (UDP on, no
+/// settings), so a proxy saved without them is not "changed".
+function valueOf(p: ProxyEntry, k: Key): unknown {
+  switch (k) {
+    case "params": return sortedParams(p.params);
+    case "udp": return p.udp !== false;
+    case "share_credentials": return !!p.share_credentials;
+    default: return p[k];
+  }
+}
 
 /// Edit proxy (manual save, owner 2026-10-07): one dialog changes a proxy,
 /// and nothing is written until Save. Opened by the proxy panel's Edit;
@@ -29,6 +55,8 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
   const t = useT();
   const saveProxy = useProxy((s) => s.saveProxy);
   const stored = useProxy((s) => s.proxies.find((p) => p.id === id));
+  const subs = useSubscriptions((s) => s.subs);
+  const inTeam = useInTeam();
   // What it opened with: the draft is compared with it to know what changed.
   const [opened] = useState(() => useProxy.getState().proxies.find((p) => p.id === id));
   const [draft, setDraft] = useState(opened);
@@ -54,7 +82,7 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
   const linkChanged = openedLink != null && link.trim() !== openedLink;
   const linkOk = link.trim() === "" || /^https?:\/\/\S+$/i.test(link.trim());
 
-  const changed = opened && draft ? FIELDS.filter((k) => draft[k] !== opened[k]) : [];
+  const changed = opened && draft ? KEYS.filter((k) => JSON.stringify(valueOf(draft, k)) !== JSON.stringify(valueOf(opened, k))) : [];
   const dirty = changed.length > 0 || linkChanged;
 
   // Gone before it opened, or while it is open (deleted elsewhere): saving
@@ -69,20 +97,27 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
   }, [open, gone, dirty, opened, onClose, t]);
 
   const hostOk = !!draft?.host.trim();
+  // A node's required setting that is empty (shown ones only) keeps Save off.
+  const missing = draft && isNodeKind(draft.kind) ? missingNodeField(draft.kind, draft.params ?? {}) : null;
   const saving = status === "saving";
-  const canSave = !!draft && hostOk && !portBad && linkOk && dirty && !saving;
+  const canSave = !!draft && hostOk && !portBad && linkOk && !missing && dirty && !saving;
   const name = opened ? opened.name || `${opened.host}:${opened.port}` : "";
+  // A proxy from a subscription: the subscription writes its server and protocol.
+  const fromSub = !!draft?.subscription;
+  const subName = subs.find((s) => s.id === draft?.subscription)?.name ?? "";
 
   const patch = (changes: Partial<ProxyEntry>) => {
     setDraft((d) => d && { ...d, ...changes });
     if (status === "error") setStatus("idle");
   };
+  // A node kind starts from its defaults; a classic kind has no node settings.
+  const setKind = (kind: ProxyKind) => patch(isNodeKind(kind) ? { kind, params: defaultParams(kind) } : { kind, params: undefined });
 
   /** Saves what was changed over the proxy as it is now, so a change made
    *  elsewhere meanwhile (a test filling in the country) survives. True when written. */
   const save = async (): Promise<boolean> => {
     if (!opened || !draft || busy.current) return false;
-    if (!hostOk || portBad || !linkOk) { setTried(true); return false; }
+    if (!hostOk || portBad || !linkOk || missing) { setTried(true); return false; }
     if (!dirty) return true;
     const base = useProxy.getState().proxies.find((p) => p.id === id);
     if (!base) return false;
@@ -125,12 +160,14 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
     return () => window.removeEventListener("keydown", onKey, true);
   }, [open]);
 
-  if (!draft) return null;
+  // A chain has its own editor: nothing to edit here.
+  if (!draft || isChain(draft)) return null;
   const note = status === "error" ? (
     <span role="alert" className="text-error-text">{t("editProxy.saveFailed")}</span>
   ) : saving ? null
     : !hostOk ? t("editProxy.hostRequired")
     : portBad ? t("numField.invalidRange", { min: 1, max: 65535 })
+    : missing && dirty ? t("editNode.fillIn", { field: t(missing) })
     : !dirty ? t("editProxy.noChanges")
     : null;
 
@@ -149,6 +186,7 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
     >
       <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
         <div className="flex flex-col gap-4 py-4">
+          {fromSub && <Alert status="information">{t("editNode.fromSubscription", { name: subName })}</Alert>}
           <Input
             ref={nameRef}
             label={t("proxyEditor.nameLabel")}
@@ -162,12 +200,9 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
             <SelectField
               label={t("proxyEditor.typeLabel")}
               value={draft.kind}
-              onChange={(kind) => patch({ kind })}
-              options={[
-                { value: "socks5" as const, label: "SOCKS5" },
-                { value: "http" as const, label: "HTTP" },
-                { value: "https" as const, label: "HTTPS" },
-              ]}
+              disabled={fromSub}
+              onChange={setKind}
+              options={[...CLASSIC_KINDS, ...NODE_KINDS].map((kind) => ({ value: kind, label: kindName(kind) }))}
             />
             <Field label={t("proxyEditor.countryLabel")} value={draft.country} onChange={(country) => patch({ country })} />
           </div>
@@ -178,55 +213,77 @@ function EditProxyBody({ id, open, onClose }: { id: string; open: boolean; onClo
               wrapperClassName="gap-[6px]"
               className="mono"
               required
+              disabled={fromSub}
               aria-invalid={!hostOk || undefined}
               value={draft.host}
               error={!hostOk && (blurred || tried) ? t("editProxy.hostRequired") : undefined}
               onChange={(e) => patch({ host: e.target.value })}
               onBlur={() => setBlurred(true)}
             />
-            <NumField label={t("proxyEditor.portLabel")} value={draft.port} min={1} max={65535} onChange={(port) => patch({ port })} onInvalid={setPortBad} />
+            {/* NumField has no disabled prop: the fieldset passes it to the input. */}
+            <fieldset disabled={fromSub} className="contents">
+              <NumField label={t("proxyEditor.portLabel")} value={draft.port} min={1} max={65535} onChange={(port) => patch({ port })} onInvalid={setPortBad} />
+            </fieldset>
           </div>
-          <div className="grid grid-cols-2 gap-stack-md">
-            <Field label={t("proxyEditor.usernameLabel")} value={draft.username} onChange={(username) => patch({ username })} />
-            {/* The eye sits inside the field, so the field keeps the column's
-                trailing edge (LAYOUT-15). One name, "Show password"; whether it
-                is shown is `aria-pressed` (PC-073). One ring, never cut off
-                (Pair 18 review, I2): while the eye has focus the field's own
-                ring stands down, and the eye draws the 2 px ring inside its box,
-                within the field's frame. */}
-            <Input
-              label={t("proxyEditor.passwordLabel")}
-              inputSize="xsmall"
-              wrapperClassName="gap-[6px]"
-              className="[&:has(button:focus)]:outline-hidden"
-              secret
-              type={shownPassword ? "text" : "password"}
-              value={draft.password}
-              onChange={(e) => patch({ password: e.target.value })}
-              rightIcon={
-                <IconButton
-                  size="3xsmall"
-                  className="focus-ring-inset"
-                  label={t("proxyPeek.showPassword")}
-                  aria-pressed={shownPassword}
-                  icon={shownPassword ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
-                  onClick={() => setShownPassword((v) => !v)}
-                />
-              }
-            />
-          </div>
+          {isNodeKind(draft.kind) ? (
+            <>
+              <NodeFields kind={draft.kind} params={draft.params ?? {}} disabled={fromSub} onChange={(params) => patch({ params })} />
+              <div className="flex flex-col gap-2">
+                <Switch label={t("editNode.udp")} checked={draft.udp !== false} onChange={(udp) => patch({ udp })} />
+                <p className="m-0 text-secondary text-text-soft-400">{t("editNode.udpHelp")}</p>
+              </div>
+            </>
+          ) : (
+            <div className="grid grid-cols-2 gap-stack-md">
+              <Field label={t("proxyEditor.usernameLabel")} value={draft.username} onChange={(username) => patch({ username })} />
+              {/* The eye sits inside the field, so the field keeps the column's
+                  trailing edge (LAYOUT-15). One name, "Show password"; whether it
+                  is shown is `aria-pressed` (PC-073). One ring, never cut off
+                  (Pair 18 review, I2): while the eye has focus the field's own
+                  ring stands down, and the eye draws the 2 px ring inside its box,
+                  within the field's frame. */}
+              <Input
+                label={t("proxyEditor.passwordLabel")}
+                inputSize="xsmall"
+                wrapperClassName="gap-[6px]"
+                className="[&:has(button:focus)]:outline-hidden"
+                secret
+                type={shownPassword ? "text" : "password"}
+                value={draft.password}
+                onChange={(e) => patch({ password: e.target.value })}
+                rightIcon={
+                  <IconButton
+                    size="3xsmall"
+                    className="focus-ring-inset"
+                    label={t("proxyPeek.showPassword")}
+                    aria-pressed={shownPassword}
+                    icon={shownPassword ? <EyeOffIcon className="size-3.5" /> : <EyeIcon className="size-3.5" />}
+                    onClick={() => setShownPassword((v) => !v)}
+                  />
+                }
+              />
+            </div>
+          )}
+          {inTeam && viaMihomo(draft) && (
+            <ShareCredentialsField name={name} shared={!!draft.share_credentials} onChange={(share_credentials) => patch({ share_credentials })} />
+          )}
           <Field label={t("proxyPeek.notes")} value={draft.notes} onChange={(notes) => patch({ notes })} />
+          {viaMihomo(draft) && <ConfigPreview draft={draft} />}
           {/* #162: kept on this computer only, like a password; never sent to a team. */}
-          <Field
-            label={t("editProxy.changeIpLink")}
-            value={link}
-            mono
-            secret
-            placeholder="https://"
-            error={!linkOk ? t("editProxy.changeIpLinkBad") : undefined}
-            onChange={(v) => { setLink(v); if (status === "error") setStatus("idle"); }}
-          />
-          <p className="m-0 -mt-2 text-secondary text-text-soft-400">{t("editProxy.changeIpLinkHelp")}</p>
+          {!isNodeKind(draft.kind) && (
+            <>
+              <Field
+                label={t("editProxy.changeIpLink")}
+                value={link}
+                mono
+                secret
+                placeholder="https://"
+                error={!linkOk ? t("editProxy.changeIpLinkBad") : undefined}
+                onChange={(v) => { setLink(v); if (status === "error") setStatus("idle"); }}
+              />
+              <p className="m-0 -mt-2 text-secondary text-text-soft-400">{t("editProxy.changeIpLinkHelp")}</p>
+            </>
+          )}
         </div>
       </fieldset>
     </DialogModal>

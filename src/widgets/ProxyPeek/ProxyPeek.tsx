@@ -8,18 +8,20 @@ import { explainError } from "../../shared/lib/errors";
 import { fmtTs } from "../../shared/lib/utils";
 import { focusProxyRow } from "../../shared/lib/focusRow";
 import { useT } from "../../shared/i18n";
-import { proxyChangeIp, proxyHistory, proxyLastTest, proxyStatus, useProxy, useRotation, type ProxyEntry, type ProxyTestSnapshot } from "../../entities/proxy";
+import { chainsUsing, isChain, proxyChangeIp, proxyHistory, proxyLastTest, proxyStatus, useChainEditor, useProxy, useRotation, viaMihomo, type ProxyEntry, type ProxyTestSnapshot } from "../../entities/proxy";
 import { toast } from "../../shared/model/toast";
 import { useProfileUi } from "../../entities/profile";
 import { onProxy, teamRefusal, useRightsChange } from "../../entities/space";
 import { capOf, command, menuItemsFor } from "../../features/commands";
 import { EditProxyDialog } from "../../features/manage-proxies";
+import { Chain, MihomoAlert } from "./Chain";
 import { Details } from "./Details";
 
 /// The side panel that shows and tests one proxy while the list stays in
 /// view, as Profile Peek does for a profile. It only shows: Edit in the
-/// header opens the dialog, where a change is saved by hand. The shell
-/// (frame, header, sections, the way in and out) is every Peek's (F1).
+/// header opens the dialog (a chain's, the chain editor), where a change is
+/// saved by hand. The shell (frame, header, sections, the way in and out) is
+/// every Peek's (F1).
 export function ProxyPeek() {
   const t = useT();
   const peekId = useProxy((s) => s.peekId);
@@ -52,16 +54,33 @@ export function ProxyPeek() {
   return (
     <>
       <PeekPanel kind="proxy" label={t("proxyPeek.label", { name })} presence={presence}>
-        <ProxyPeekHeader name={name} proxy={p} onEdit={() => setEditing(p.id)} onClose={close} />
+        <ProxyPeekHeader
+          name={name}
+          proxy={p}
+          // A chain is edited in the chain editor, not in the proxy dialog.
+          onEdit={() => (isChain(p) ? useChainEditor.getState().openEdit(p.id) : setEditing(p.id))}
+          onClose={close}
+        />
         <PeekBody>
           <PeekSection id="details" title={t("proxyPeek.details")}>
             {/* Keyed by the proxy: Peek never unmounts while the arrows move it,
                 and a password shown for one never shows for the next. */}
             <Details key={p.id} proxy={p} />
           </PeekSection>
+          {viaMihomo(p) && <MihomoAlert />}
+          {isChain(p) && (
+            <PeekSection id="chain" title={t("proxyPeek.chain")}>
+              <Chain proxy={p} />
+            </PeekSection>
+          )}
           <PeekSection id="test" title={t("proxyPeek.test")}>
             <TestSection proxy={p} />
           </PeekSection>
+          {!isChain(p) && (
+            <PeekSection id="in-chains" title={t("proxyPeek.inChains")}>
+              <InChains proxy={p} />
+            </PeekSection>
+          )}
           <PeekSection id="profiles" title={t("proxyPeek.profiles")}>
             <ProfilesUsing proxyId={p.id} />
           </PeekSection>
@@ -220,7 +239,7 @@ function Result({ proxy, snap }: { proxy: ProxyEntry; snap: ProxyTestSnapshot })
         <Badge color={status === "ok" ? "success" : "error"} size="small">
           {snap.tcp_ms != null ? t("proxyPeek.tcpOk", { ms: snap.tcp_ms }) : t("proxyPeek.tcpFailed")}
         </Badge>
-        {proxy.kind === "socks5" && (
+        {(proxy.kind === "socks5" || viaMihomo(proxy)) && (
           <Tooltip content={snap.udp_error ?? ""}>
             <Badge color={snap.udp_ms != null ? "success" : "error"} size="small">
               {snap.udp_ms != null ? t("proxyPeek.udpOk", { ms: snap.udp_ms }) : t("proxyPeek.udpFailed")}
@@ -247,6 +266,41 @@ function Line({ icon, children }: { icon: ReactNode; children: ReactNode }) {
       <span className="inline-grid w-3.5 place-items-center text-icon-soft-400">{icon}</span>
       <span data-selectable className="min-w-0">{children}</span>
     </div>
+  );
+}
+
+/// The chains this proxy is a hop of, each a link that opens it in Peek with
+/// the hop's place in it; and a button that starts a new chain from this
+/// proxy. The button is there whether or not it is in a chain yet.
+function InChains({ proxy }: { proxy: ProxyEntry }) {
+  const t = useT();
+  const proxies = useProxy((s) => s.proxies);
+  const using = chainsUsing(proxy.id, proxies);
+  return (
+    <>
+      {using.length === 0 ? (
+        <p className="m-0 text-secondary text-text-soft-400">{t("proxyPeek.notInChain")}</p>
+      ) : (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {using.map((c) => {
+            const hops = c.hops ?? [];
+            return (
+              <li key={c.id} className="flex min-w-0 flex-wrap items-center gap-2">
+                <Button variant="neutral" mode="link" size="3xsmall" className="min-w-0" onClick={() => useProxy.getState().openPeek(c.id)}>
+                  {c.name || t("proxyChain.kind")}
+                </Button>
+                <span className="text-secondary text-text-soft-400">{t("proxyPeek.hopOf", { n: hops.indexOf(proxy.id) + 1, total: hops.length })}</span>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div>
+        <Button variant="neutral" mode="ghost" size="3xsmall" onClick={() => useChainEditor.getState().openNew([proxy.id])}>
+          {t("proxyPeek.newChainFrom")}
+        </Button>
+      </div>
+    </>
   );
 }
 

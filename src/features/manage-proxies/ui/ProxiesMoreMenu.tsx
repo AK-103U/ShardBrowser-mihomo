@@ -1,6 +1,7 @@
-import { ExternalLinkIcon } from "../../../shared/icons";
+import { AddIcon, ExternalLinkIcon, RouteIcon } from "../../../shared/icons";
 import { useT } from "../../../shared/i18n";
 import { HeaderMenu } from "../../../widgets/PageHeader/HeaderMenu";
+import { useChainEditor, useSubscriptions } from "../../../entities/proxy";
 import { menuItemsFor } from "../../commands";
 import { buyProxies } from "../lib/buyProxies";
 
@@ -13,6 +14,8 @@ export function ProxiesMoreMenu() {
     <HeaderMenu
       items={[
         ...menuItemsFor("pageMenu", "proxies", { ids: [] }),
+        { label: t("proxiesMoreMenu.newChain"), icon: <RouteIcon className="size-3.5" />, onSelect: () => useChainEditor.getState().openNew() },
+        { label: t("proxiesMoreMenu.addSubscription"), icon: <AddIcon className="size-3.5" />, onSelect: () => useSubscriptions.getState().openImporter("subscription") },
         { label: t("proxiesMoreMenu.buy"), icon: <ExternalLinkIcon className="size-3.5" />, onSelect: buyProxies },
       ]}
     />

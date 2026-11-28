@@ -10,7 +10,8 @@ import type { MockSync } from "./syncServer";
 import type { SpaceData } from "./spaces";
 import type { ProfileSync } from "../../entities/sync/model/types";
 import type { ProfileMeta } from "../../entities/profile/model/types";
-import type { ProxyEntry, ProxyTestSnapshot } from "../../entities/proxy/model/types";
+import type { ProxyEntry, ProxySubscription, ProxyTestSnapshot } from "../../entities/proxy/model/types";
+import { NODE_SEED, SUB_SEED, mihomoSeed, nodeSnapshots, type MockMihomo } from "./mihomo";
 import type { FingerprintEntry } from "../../entities/fingerprint/model/types";
 import type { ExtensionEntry, ExtensionUpdate } from "../../entities/extension/model/types";
 import type { Bookmark } from "../../entities/bookmark/model/types";
@@ -20,7 +21,7 @@ import type { ModuleInfo, Project } from "../../entities/automation/model/types"
 import type { PsOrder, PsProduct, PsActiveProxy } from "../../entities/proxyshard/model/types";
 
 /** Bump when the seed changes shape so stale localStorage state is dropped. */
-export const SEED_VERSION = 7;
+export const SEED_VERSION = 9;
 
 export const DEFAULT_BLOCKED_PORTS = [3389, 5900, 5901, 5800, 7070, 6568, 5938, 1080, 8080, 3128, 3030];
 
@@ -91,6 +92,10 @@ export type MockState = {
   order: string[];
   proxies: ProxyEntry[];
   snapshots: Record<string, ProxyTestSnapshot[]>;
+  /** Clash/Mihomo subscriptions (mihomo.ts); made on first read when absent. */
+  subscriptions?: ProxySubscription[];
+  /** The Mihomo component on this computer (mihomo.ts). */
+  mihomo?: MockMihomo;
   /** #162: change-IP links by proxy id, outside the proxies as in the backend. */
   rotation?: Record<string, string>;
   fingerprints: FingerprintEntry[];
@@ -244,9 +249,9 @@ const PROFILES: ProfileSeed[] = [
   { id: "9828bf28", name: "eBay DE buyer", notes: "", folder: "Shops", fp: "win10-uhd630", proxy: "px-de-1", createdDaysAgo: 38, launchedDaysAgo: 0, runtimeHours: 96, launches: 88, trafficGB: 2.1, running: true },
   { id: "aed41005", name: "Etsy craft shop", notes: "Payout Tuesday", folder: "Shops", fp: "mac-m1", proxy: "px-us-2", createdDaysAgo: 30, launchedDaysAgo: 2, runtimeHours: 40, launches: 41, trafficGB: 1.2 },
   { id: "c31d92f0", name: "FB Ads acc-01", notes: "Warm-up week 2", folder: "Ads", fp: "win11-rtx3060", proxy: "px-us-1", pinned: true, color: "#3b82f6", createdDaysAgo: 12, launchedDaysAgo: 1, runtimeHours: 18, launches: 26, trafficGB: 0.9, extensions: ["ublock", "cookie-editor"] },
-  { id: "c31d92f1", name: "FB Ads acc-02", notes: "", folder: "Ads", fp: "win11-rtx3060", proxy: "px-jp-1", createdDaysAgo: 12, launchedDaysAgo: 3, runtimeHours: 11, launches: 14, trafficGB: 0.4, timezone: "America/New_York" },
-  { id: "d40e7b21", name: "TikTok creator", notes: "Mobile fingerprint, sticky session", folder: "Ads", fp: "android-pixel-8", proxy: "px-mobile-1", color: "#10b981", createdDaysAgo: 9, launchedDaysAgo: 5, runtimeHours: 7, launches: 9, trafficGB: 0.6 },
-  { id: "e51f8c32", name: "Scraper pricing", notes: "Runs from the automation project every 6h", folder: "", fp: "linux-mesa-intel", proxy: "px-us-2", createdDaysAgo: 20, launchedDaysAgo: 0, runtimeHours: 301, launches: 420, trafficGB: 7.3, running: false },
+  { id: "c31d92f1", name: "FB Ads acc-02", notes: "", folder: "Ads", fp: "win11-rtx3060", proxy: "px-chain-us", createdDaysAgo: 12, launchedDaysAgo: 3, runtimeHours: 11, launches: 14, trafficGB: 0.4, timezone: "America/New_York" },
+  { id: "d40e7b21", name: "TikTok creator", notes: "Mobile fingerprint, sticky session", folder: "Ads", fp: "android-pixel-8", proxy: "px-chain-uk", color: "#10b981", createdDaysAgo: 9, launchedDaysAgo: 0, runtimeHours: 7, launches: 9, trafficGB: 0.6, running: true },
+  { id: "e51f8c32", name: "Scraper pricing", notes: "Runs from the automation project every 6h", folder: "", fp: "linux-mesa-intel", proxy: "px-n-jp3", createdDaysAgo: 20, launchedDaysAgo: 0, runtimeHours: 301, launches: 420, trafficGB: 7.3, running: false },
   { id: "f62a9d43", name: "Sandbox", notes: "Throwaway. Direct connection.", folder: "", fp: "mac-m3-pro", proxy: null, createdDaysAgo: 3, launchedDaysAgo: null, runtimeHours: 0 },
 ];
 
@@ -690,8 +695,10 @@ export function seed(): MockState {
     version: SEED_VERSION,
     profiles,
     order,
-    proxies: empty ? [] : [...PROXIES.map((p) => ({ ...p })), ...extraProxies()],
-    snapshots,
+    proxies: empty ? [] : [...PROXIES.map((p) => ({ ...p })), ...NODE_SEED.map((p) => ({ ...p, params: p.params && { ...p.params }, hops: p.hops && [...p.hops] })), ...extraProxies()],
+    snapshots: empty ? snapshots : { ...snapshots, ...nodeSnapshots(NODE_SEED) },
+    subscriptions: empty ? [] : SUB_SEED.map((x) => ({ ...x })),
+    mihomo: mihomoSeed(),
     fingerprints,
     extensions: empty ? [] : EXTENSIONS.map((e) => ({ ...e })),
     bookmarks: empty ? [] : BOOKMARKS.map((b) => ({ ...b })),
@@ -710,6 +717,11 @@ export function seed(): MockState {
       minimize_to_tray: false,
       extra_args: "",
       ext_update_check: true,
+      mihomo_process_mode: "shared",
+      mihomo_log_level: "warning",
+      sub_interval_hours: 12,
+      sub_via: null,
+      chain_max_hops: 3,
       api_enabled: true,
       api_port: 40325,
       api_secret: "mock-signing-key-0000000000000000",

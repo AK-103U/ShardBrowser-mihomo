@@ -20,6 +20,7 @@ import { ViewsSection } from "./sections/Views";
 import { ApiSection } from "./sections/Api";
 import { HelperSection } from "./sections/Helper";
 import { StorageSection } from "./sections/Storage";
+import { MihomoSection } from "./sections/Mihomo";
 import { SyncSection } from "./sections/Sync";
 import { OtherSection } from "./sections/Other";
 import { AboutSection } from "./sections/About";
@@ -47,6 +48,7 @@ const SECTIONS: Record<SettingsTab, ComponentType<SectionProps>> = {
   api: ApiSection,
   helper: HelperSection,
   storage: StorageSection,
+  mihomo: MihomoSection,
   sync: SyncSection,
   other: OtherSection,
   about: AboutSection,
@@ -64,6 +66,7 @@ const TAB_LABEL: Record<SettingsTab, string> = {
   api: "settings.tabApi",
   helper: "settings.tabHelper",
   storage: "settings.tabStorage",
+  mihomo: "settings.tabMihomo",
   sync: "settings.tabSync",
   other: "settings.tabOther",
   about: "settings.tabAbout",
@@ -161,6 +164,7 @@ export function SettingsPage() {
               { value: "api", label: t("settings.tabApi") },
               { value: "helper", label: t("settings.tabHelper") },
               { value: "storage", label: t("settings.tabStorage") },
+              { value: "mihomo", label: t("settings.tabMihomo") },
               // A backend without sync commands (a build before them) has no Sync tab.
               ...(syncMissing ? [] : [{ value: "sync", label: t("settings.tabSync") }]),
               { value: "other", label: t("settings.tabOther") },

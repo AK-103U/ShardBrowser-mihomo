@@ -13,6 +13,8 @@ import { eachReporting } from '../../../shared/lib/eachReporting';
 import { t } from '../../../shared/i18n';
 import { ProfileMeta } from '../../profile/model/types';
 import { proxyStatus } from './status';
+import { viaMihomo } from './kinds';
+import { useMihomo } from './mihomo';
 
 // The delete toast's "Assign replacements…" opens Assign proxies for the
 // profiles that used the deleted proxies. That dialog belongs to the
@@ -106,10 +108,12 @@ export type ProxyFilters = {
     kind: '' | 'socks5' | 'http' | 'https';
     /** An upper-case country code. */
     country: string;
+    /** '' any; 'manual' proxies no subscription gave; otherwise a subscription's id. */
+    subscription: string;
 };
-export const emptyProxyFilters = (): ProxyFilters => ({ status: 'any', used: 'any', kind: '', country: '' });
+export const emptyProxyFilters = (): ProxyFilters => ({ status: 'any', used: 'any', kind: '', country: '', subscription: '' });
 export const countActiveProxyFilters = (f: ProxyFilters) =>
-    (f.status !== 'any' ? 1 : 0) + (f.used !== 'any' ? 1 : 0) + (f.kind ? 1 : 0) + (f.country ? 1 : 0);
+    (f.status !== 'any' ? 1 : 0) + (f.used !== 'any' ? 1 : 0) + (f.kind ? 1 : 0) + (f.country ? 1 : 0) + (f.subscription ? 1 : 0);
 
 /** Display's order. `added` is the stored order. */
 export type ProxySort = 'added' | 'name' | 'latency' | 'tested' | 'profiles';
@@ -146,6 +150,8 @@ export function filterProxies(
         if (filters.used === 'unused' && used[p.id] > 0) return false;
         if (filters.kind && p.kind !== filters.kind) return false;
         if (filters.country && (snap?.country_code || p.country).toUpperCase() !== filters.country) return false;
+        if (filters.subscription === 'manual' && p.subscription) return false;
+        if (filters.subscription && filters.subscription !== 'manual' && p.subscription !== filters.subscription) return false;
         if (!q) return true;
         return (
             p.name.toLowerCase().includes(q) ||
@@ -356,6 +362,9 @@ export const useProxy = create<ProxyStore>((set, get) => ({
     testProxy: async (p: ProxyEntry, quiet?: boolean) => {
         set({ proxyTesting: { ...get().proxyTesting, [p.id]: true } });
         try {
+            // A node or a chain runs through Mihomo: it is downloaded first
+            // when this computer has none (its progress shows in Settings).
+            if (viaMihomo(p)) await useMihomo.getState().ensure();
             const snap = await proxyFullTest(p);
             set({ snapshots: { ...get().snapshots, [p.id]: snap } });
             // Refresh: backend may have just populated the country tag. A
@@ -364,7 +373,11 @@ export const useProxy = create<ProxyStore>((set, get) => ({
             if (!quiet) get().reload();
             return proxyStatus(snap) === 'ok' ? 'ok' : 'error';
         } catch (e) {
-            set({ snapshots: { ...get().snapshots, [p.id]: failedSnapshot(get().snapshots[p.id], String(e)) } });
+            // A chain's failed test keeps the backend's snapshot: its hops say
+            // which one failed. Anything else is the failure alone.
+            const last = viaMihomo(p) ? await proxyLastTest(p.id).catch(() => null) : null;
+            const failed = last?.hops?.length && last.geo_error ? last : failedSnapshot(get().snapshots[p.id], String(e));
+            set({ snapshots: { ...get().snapshots, [p.id]: failed } });
             return 'error';
         } finally {
             // Cleanup only: a `return` here would turn every failure into 'ok'.

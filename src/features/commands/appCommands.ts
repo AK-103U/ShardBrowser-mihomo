@@ -64,6 +64,7 @@ export const SETTINGS_TABS: Record<SettingsTab, () => string> = {
   api: () => t("settings.tabApi"),
   helper: () => t("settings.tabHelper"),
   storage: () => t("settings.tabStorage"),
+  mihomo: () => t("settings.tabMihomo"),
   sync: () => t("settings.tabSync"),
   other: () => t("settings.tabOther"),
   about: () => t("settings.tabAbout"),

@@ -1,6 +1,7 @@
 import { cn, Tooltip } from "@proxyshard/shardx-ui-kit";
 import { CountryFlag } from "./CountryFlag";
-import type { ProxyEntry } from "../../entities/proxy";
+import { kindShort, type ProxyEntry } from "../../entities/proxy";
+import { useT } from "../i18n";
 
 type Kind = ProxyEntry["kind"];
 
@@ -11,9 +12,10 @@ type Kind = ProxyEntry["kind"];
 /// that keeps type and address in separate columns (ProxyListRow's grid)
 /// can still match this exactly without merging the columns.
 export function ProxyKind({ kind, className }: { kind: Kind; className?: string }) {
+  const t = useT();
   return (
     <span data-role="proxy-kind" className={cn("shrink-0 text-secondary font-medium text-text-soft-400", className)}>
-      {kind.toUpperCase()}
+      {kind === "chain" ? t("proxyChain.kind") : kindShort(kind)}
     </span>
   );
 }

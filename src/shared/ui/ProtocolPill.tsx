@@ -1,5 +1,6 @@
 import { cn } from "@proxyshard/shardx-ui-kit";
-import type { ProxyEntry } from "../../entities/proxy";
+import { kindShort, type ProxyEntry } from "../../entities/proxy";
+import { useT } from "../i18n";
 
 type Kind = ProxyEntry["kind"];
 
@@ -9,6 +10,7 @@ type Kind = ProxyEntry["kind"];
 /// (written in capitals, HTTP or SOCKS5, never a CSS transform; medium
 /// weight); no edge but the forced-colors one.
 export function ProtocolPill({ kind, className }: { kind: Kind; className?: string }) {
+  const t = useT();
   return (
     <span
       data-pill="protocol"
@@ -18,7 +20,8 @@ export function ProtocolPill({ kind, className }: { kind: Kind; className?: stri
         className,
       )}
     >
-      {kind.toUpperCase()}
+      {/* A chain is not a protocol: its word is translated. */}
+      {kind === "chain" ? t("proxyChain.kind") : kindShort(kind)}
     </span>
   );
 }

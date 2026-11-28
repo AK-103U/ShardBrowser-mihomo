@@ -1,10 +1,13 @@
 import type { ColumnFits, Measure } from "../../shared/lib/tableColumns";
 import { t } from "../../shared/i18n";
-import { proxyStatus, type ProxyColumnId, type ProxyEntry, type ProxyTestSnapshot } from "../../entities/proxy";
+import { chainOf, exitOf, isChain, kindShort, proxyStatus, type ProxyColumnId, type ProxyEntry, type ProxyTestSnapshot } from "../../entities/proxy";
+import { routeNames } from "./route";
 
 // The px ProxyListRow's cells draw beside their text. Keep in step with it.
 /** A country flag (17 px tall, 4:3) and the gap after it (`gap-1.5`). */
 const FLAG = 23 + 6;
+/** A route's chevron (`size-3`) and the gap either side of it (`gap-1`). */
+const CHEVRON = 12 + 4 + 4;
 /** A Badge pill's sides with no lead (`px-[7px]`): ProxyTestPill. */
 const TEST_PILL = 7 + 7;
 /** ProtocolPill's sides (`px-1.5`). */
@@ -26,9 +29,12 @@ const tabular = (text: string) => text.replace(/[0-9]/g, "0");
 /// `short` is the Test result without its IP: short of room, the IP moves
 /// into the pill's tooltip before any column is cut (controller ruling,
 /// merge point 3; `layoutColumns`).
-export function proxyFits({ snapshotOf, countOf }: {
+/// A chain's address is its route; its country and city are its exit's.
+export function proxyFits({ snapshotOf, countOf, byId }: {
   snapshotOf: (id: string) => ProxyTestSnapshot | undefined;
   countOf: (id: string) => number;
+  /** Every proxy by id, for a chain's route and exit. */
+  byId: ReadonlyMap<string, ProxyEntry>;
 }): { fits: ColumnFits<ProxyColumnId, ProxyEntry>; short: ColumnFits<ProxyColumnId, ProxyEntry> } {
   const failed = t("proxyTestResult.failed");
   const notTested = t("proxyTestResult.notTested");
@@ -40,11 +46,18 @@ export function proxyFits({ snapshotOf, countOf }: {
   };
   const fits: ColumnFits<ProxyColumnId, ProxyEntry> = {
     name: (p, m) => m(p.name || `${p.host}:${p.port}`, "ui"),
-    type: (p, m) => PROTOCOL_PILL + edge() + m(p.kind.toUpperCase(), "medium"),
-    address: (p, m) => m(`${p.host}:${p.port}`, "mono"),
+    type: (p, m) => PROTOCOL_PILL + edge() + m(isChain(p) ? t("proxyChain.kind") : kindShort(p.kind).toUpperCase(), "medium"),
+    // A chain's route: each hop's name, a chevron between them.
+    address: (p, m) => {
+      if (!isChain(p)) return m(`${p.host}:${p.port}`, "mono");
+      const names = routeNames(chainOf(p, byId), t);
+      return names.reduce((sum, name) => sum + m(name, "secondary"), 0) + Math.max(0, names.length - 1) * CHEVRON;
+    },
     country: (p, m) => {
-      const snap = snapshotOf(p.id);
-      const cc = snap?.country_code || p.country;
+      const exit = exitOf(p, byId) ?? p;
+      // A chain's own snapshot has no place until its test found one: its exit's then.
+      const snap = isChain(p) && !snapshotOf(p.id)?.country_code ? snapshotOf(exit.id) : snapshotOf(p.id);
+      const cc = snap?.country_code || exit.country;
       if (!cc) return m("—", "secondary");
       // CountryFlag draws only a two-letter code.
       return (/^[a-zA-Z]{2}$/.test(cc) ? FLAG : 0) + m(snap?.city || cc, "secondary");
